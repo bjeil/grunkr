@@ -134,4 +134,17 @@ describe('Dexie persistence and SyncManager', () => {
 
     await db.delete();
   });
+
+  it('never creates duplicate default categories when called concurrently (StrictMode)', async () => {
+    const db = new GrunkrDB(`test-db-concurrent-${createId()}`);
+    const [first, second] = await Promise.all([
+      seedDefaultCategoriesIfNeeded('local', db),
+      seedDefaultCategoriesIfNeeded('local', db)
+    ]);
+    const all = await loadUserDataset('local', db);
+    expect(all.categories).toHaveLength(10);
+    expect(first).toHaveLength(10);
+    expect(second).toHaveLength(10);
+    await db.delete();
+  });
 });
