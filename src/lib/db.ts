@@ -88,18 +88,26 @@ export async function loadUserDataset(userId: string, database: GrunkrDB = db): 
 }
 
 export async function seedDefaultCategoriesIfNeeded(userId: string, database: GrunkrDB = db): Promise<Category[]> {
-  const existing = await database.categories.where('userId').equals(userId).toArray();
-  const active = existing.filter((c) => !c.deleted);
-  if (active.length > 0) return active;
+  let didSeed = false;
+  const result = await database.transaction('rw', [database.categories, database.kv], async () => {
+    const existing = await database.categories.where('userId').equals(userId).toArray();
+    const active = existing.filter((c) => !c.deleted);
+    if (active.length > 0) return active;
 
-  const seededFlag = await kvGet<boolean>(`categories_seeded:${userId}`, database);
-  if (seededFlag) return active;
+    const seededRow = await database.kv.get(`categories_seeded:${userId}`);
+    if (seededRow?.value) return active;
 
-  const defaults = buildDefaultCategories(userId);
-  await database.categories.bulkPut(defaults);
-  await kvSet(`categories_seeded:${userId}`, true, database);
-  emitLocalDataChange();
-  return defaults;
+    const defaults = buildDefaultCategories(userId);
+    await database.categories.bulkPut(defaults);
+    await database.kv.put({ key: `categories_seeded:${userId}`, value: true });
+    didSeed = true;
+    return defaults;
+  });
+
+  if (didSeed) {
+    emitLocalDataChange();
+  }
+  return result;
 }
 
 export async function loadSampleDataIntoDb(

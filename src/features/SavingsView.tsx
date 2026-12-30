@@ -83,7 +83,15 @@ export function SavingsView({ userId, goals, onSaveGoal, onDeleteGoal }: Savings
         <div className="kpi-card">
           <span className="kpi-label">Total fremdrift</span>
           <span className="kpi-value">{formatPercent(summary.overallPercentage)}</span>
-          <div className="progress-track" style={{ marginTop: 4 }}>
+          <div
+            className="progress-track"
+            style={{ marginTop: 4 }}
+            role="progressbar"
+            aria-label="Total sparefremdrift"
+            aria-valuenow={Math.round(summary.overallPercentage)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
             <div
               className="progress-fill"
               style={{ width: `${summary.overallPercentage}%`, background: 'var(--accent)' }}
@@ -146,7 +154,14 @@ export function SavingsView({ userId, goals, onSaveGoal, onDeleteGoal }: Savings
                     </span>
                   </div>
 
-                  <div className="progress-track tall">
+                  <div
+                    className="progress-track tall"
+                    role="progressbar"
+                    aria-label={`Fremdrift for ${goal.name}`}
+                    aria-valuenow={Math.round(p.percentage)}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  >
                     <div
                       className="progress-fill"
                       style={{ width: `${p.percentage}%`, backgroundColor: goal.color }}
@@ -175,7 +190,7 @@ export function SavingsView({ userId, goals, onSaveGoal, onDeleteGoal }: Savings
                   </div>
                 </div>
 
-                <div className="goal-quick-row">
+                <div className="goal-quick-row" style={{ marginTop: 'auto' }}>
                   <span className="muted" style={{ fontSize: '0.75rem', marginRight: 2 }}>Hurtiginnskudd:</span>
                   {[500, 1000, 5000].map((inc) => (
                     <button

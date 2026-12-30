@@ -350,7 +350,7 @@ export function NetWorthView({
                 <tbody>
                   {sortedSnaps.slice().reverse().map((s) => (
                     <tr key={s.id}>
-                      <td>{formatMonthLabel(s.month)}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{formatMonthLabel(s.month)}</td>
                       <td className="align-right text-mono">{formatNok(s.totalAssets)}</td>
                       <td className="align-right text-mono text-debt">{formatNok(s.totalLiabilities)}</td>
                       <td className={`align-right text-mono ${s.netWorth >= 0 ? 'text-income' : 'text-debt'}`} style={{ fontWeight: 700 }}>
