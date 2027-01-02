@@ -1,4 +1,4 @@
-import type { BudgetItem, Category, GrunkrBackup, ItemKind } from './types';
+import type { BudgetItem, Category, GrunkrBackup, ItemKind, Person } from './types';
 import { formatMonthLabel, parseNorwegianNumber } from './format';
 import type { ScheduleRow } from './loan';
 
@@ -321,24 +321,31 @@ function formatNorwegianCsvNumber(value: number): string {
   return value.toFixed(2).replace('.', ',');
 }
 
-export function exportBudgetItemsToCsv(items: BudgetItem[], categories: Category[]): string {
+export function exportBudgetItemsToCsv(
+  items: BudgetItem[],
+  categories: Category[],
+  people?: Person[]
+): string {
   const catMap = new Map(categories.filter((c) => !c.deleted).map((c) => [c.id, c.name]));
-  const header = ['Type', 'Navn', 'Kategori', 'Beløp', 'Frekvens', 'Startmåned', 'Sluttmåned', 'Notat'];
+  const personMap = people ? new Map(people.filter((p) => !p.deleted).map((p) => [p.id, p.name])) : null;
+  const header = personMap
+    ? ['Type', 'Person', 'Navn', 'Kategori', 'Beløp', 'Frekvens', 'Startmåned', 'Sluttmåned', 'Notat']
+    : ['Type', 'Navn', 'Kategori', 'Beløp', 'Frekvens', 'Startmåned', 'Sluttmåned', 'Notat'];
   const lines = [header.join(';')];
 
   for (const item of items.filter((i) => !i.deleted)) {
-    lines.push(
-      [
-        item.kind === 'income' ? 'Inntekt' : 'Utgift',
-        escapeCsvCell(item.name),
-        escapeCsvCell(item.categoryId ? (catMap.get(item.categoryId) ?? '') : ''),
-        formatNorwegianCsvNumber(item.amount),
-        item.recurrence === 'recurring' ? 'Fast' : 'Engangs',
-        item.month,
-        item.endMonth ?? '',
-        escapeCsvCell(item.note)
-      ].join(';')
-    );
+    const base = [
+      item.kind === 'income' ? 'Inntekt' : 'Utgift',
+      ...(personMap ? [escapeCsvCell(item.personId ? (personMap.get(item.personId) ?? '') : '')] : []),
+      escapeCsvCell(item.name),
+      escapeCsvCell(item.categoryId ? (catMap.get(item.categoryId) ?? '') : ''),
+      formatNorwegianCsvNumber(item.amount),
+      item.recurrence === 'recurring' ? 'Fast' : 'Engangs',
+      item.month,
+      item.endMonth ?? '',
+      escapeCsvCell(item.note)
+    ];
+    lines.push(base.join(';'));
   }
   return `\uFEFF${lines.join('\r\n')}`;
 }
@@ -379,7 +386,12 @@ export function parseAndValidateBackup(jsonText: string): GrunkrBackup {
   ) {
     throw new Error('Sikkerhetskopien mangler påkrevde seksjoner.');
   }
-  return parsed as GrunkrBackup;
+  return {
+    ...(parsed as GrunkrBackup),
+    people: Array.isArray(parsed.people) ? parsed.people : [],
+    sharedAccounts: Array.isArray(parsed.sharedAccounts) ? parsed.sharedAccounts : [],
+    sharedExpenses: Array.isArray(parsed.sharedExpenses) ? parsed.sharedExpenses : []
+  };
 }
 
 export function triggerFileDownload(filename: string, content: string, mimeType: string): void {

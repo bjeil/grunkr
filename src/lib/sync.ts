@@ -12,8 +12,14 @@ import type {
   NetWorthItemRow,
   NetWorthSnapshot,
   NetWorthSnapshotRow,
+  Person,
+  PersonRow,
   SavingsGoal,
   SavingsGoalRow,
+  SharedAccount,
+  SharedAccountRow,
+  SharedExpense,
+  SharedExpenseRow,
   SyncMeta,
   SyncState
 } from './types';
@@ -52,6 +58,85 @@ const num = (v: number | string | null | undefined, fallback = 0): number => {
 };
 
 // Mappers
+const personToRow = (p: Person): PersonRow => ({
+  id: p.id,
+  user_id: p.userId,
+  name: p.name,
+  ownership_share: p.ownershipShare,
+  color: p.color,
+  included_shared_account_ids: p.includedSharedAccountIds ?? [],
+  sort_order: p.sortOrder,
+  updated_at: p.updatedAt,
+  deleted: p.deleted
+});
+
+const rowToPerson = (r: PersonRow): Person => ({
+  id: r.id,
+  userId: r.user_id,
+  name: r.name,
+  ownershipShare: num(r.ownership_share),
+  color: r.color,
+  includedSharedAccountIds: Array.isArray(r.included_shared_account_ids) ? r.included_shared_account_ids : [],
+  sortOrder: r.sort_order,
+  updatedAt: r.updated_at,
+  deleted: r.deleted,
+  dirty: 0
+});
+
+const sharedAccountToRow = (a: SharedAccount): SharedAccountRow => ({
+  id: a.id,
+  user_id: a.userId,
+  name: a.name,
+  description: a.description ?? '',
+  sort_order: a.sortOrder,
+  updated_at: a.updatedAt,
+  deleted: a.deleted
+});
+
+const rowToSharedAccount = (r: SharedAccountRow): SharedAccount => ({
+  id: r.id,
+  userId: r.user_id,
+  name: r.name,
+  description: r.description ?? '',
+  sortOrder: r.sort_order,
+  updatedAt: r.updated_at,
+  deleted: r.deleted,
+  dirty: 0
+});
+
+const sharedExpenseToRow = (e: SharedExpense): SharedExpenseRow => ({
+  id: e.id,
+  user_id: e.userId,
+  account_id: e.accountId,
+  name: e.name,
+  group_label: e.groupLabel ?? '',
+  amount: e.amount,
+  split_type: e.splitType,
+  participant_ids: e.participantIds ?? [],
+  split_shares: e.splitShares ?? {},
+  note: e.note ?? '',
+  sort_order: e.sortOrder,
+  updated_at: e.updatedAt,
+  deleted: e.deleted
+});
+
+const rowToSharedExpense = (r: SharedExpenseRow): SharedExpense => ({
+  id: r.id,
+  userId: r.user_id,
+  accountId: r.account_id,
+  name: r.name,
+  groupLabel: r.group_label ?? '',
+  amount: num(r.amount),
+  splitType: r.split_type,
+  participantIds: Array.isArray(r.participant_ids) ? r.participant_ids : [],
+  splitShares: r.split_shares && typeof r.split_shares === 'object' ? r.split_shares : {},
+  note: r.note ?? '',
+  sortOrder: r.sort_order,
+  updatedAt: r.updated_at,
+  deleted: r.deleted,
+  dirty: 0
+});
+
 const categoryToRow = (c: Category): CategoryRow => ({
   id: c.id,
   user_id: c.userId,
@@ -81,6 +166,7 @@ const budgetItemToRow = (b: BudgetItem): BudgetItemRow => ({
   kind: b.kind,
   name: b.name,
   category_id: b.categoryId,
+  person_id: b.personId ?? null,
   amount: b.amount,
   recurrence: b.recurrence,
   month: b.month,
@@ -97,6 +183,7 @@ const rowToBudgetItem = (r: BudgetItemRow): BudgetItem => ({
   kind: r.kind,
   name: r.name,
   categoryId: r.category_id,
+  personId: r.person_id ?? null,
   amount: num(r.amount),
   recurrence: r.recurrence,
   month: r.month,
@@ -264,7 +351,6 @@ export async function syncTable<T extends SyncMeta, R extends { updated_at: stri
   const cursorKey = `${CURSOR_KEY}:${userId}:${tableName}`;
   const existingCursor = (await kvGet<string>(cursorKey, database)) ?? null;
 
-  // 1. Pull first (last-write-wins)
   const cloudRows = await pullTableRows<R>(tableName, userId, client, existingCursor);
   let pulled = 0;
   let maxCursor = existingCursor;
@@ -295,7 +381,6 @@ export async function syncTable<T extends SyncMeta, R extends { updated_at: stri
     });
   }
 
-  // 2. Push local dirty rows
   const dirtyRows = await table.where('[userId+dirty]').equals([userId, 1]).toArray();
   let pushed = 0;
 
@@ -367,6 +452,9 @@ export class SyncManager {
 
   async countPending(userId: string): Promise<number> {
     const counts = await Promise.all([
+      this.database.people.where('[userId+dirty]').equals([userId, 1]).count(),
+      this.database.sharedAccounts.where('[userId+dirty]').equals([userId, 1]).count(),
+      this.database.sharedExpenses.where('[userId+dirty]').equals([userId, 1]).count(),
       this.database.categories.where('[userId+dirty]').equals([userId, 1]).count(),
       this.database.budgetItems.where('[userId+dirty]').equals([userId, 1]).count(),
       this.database.loans.where('[userId+dirty]').equals([userId, 1]).count(),
@@ -469,20 +557,33 @@ export class SyncManager {
         }
         this.setState({ status: 'syncing', lastError: null });
         try {
-          // Sync categories BEFORE budget_items to satisfy foreign key constraint
-          const r1 = await syncTable(this.database.categories, 'categories', userId, this.client!, categoryToRow, rowToCategory, this.database);
-          const r2 = await syncTable(this.database.budgetItems, 'budget_items', userId, this.client!, budgetItemToRow, rowToBudgetItem, this.database);
-          const r3 = await syncTable(this.database.loans, 'loans', userId, this.client!, loanToRow, rowToLoan, this.database);
-          const r4 = await syncTable(this.database.savingsGoals, 'savings_goals', userId, this.client!, goalToRow, rowToGoal, this.database);
-          const r5 = await syncTable(this.database.netWorthItems, 'net_worth_items', userId, this.client!, netWorthItemToRow, rowToNetWorthItem, this.database);
-          const r6 = await syncTable(this.database.netWorthSnapshots, 'net_worth_snapshots', userId, this.client!, snapshotToRow, rowToSnapshot, this.database);
+          // Strict FK order: people -> categories -> shared_accounts -> shared_expenses -> budget_items -> rest
+          const rPeople = await syncTable(this.database.people, 'people', userId, this.client!, personToRow, rowToPerson, this.database);
+          const rCats = await syncTable(this.database.categories, 'categories', userId, this.client!, categoryToRow, rowToCategory, this.database);
+          const rAccs = await syncTable(this.database.sharedAccounts, 'shared_accounts', userId, this.client!, sharedAccountToRow, rowToSharedAccount, this.database);
+          const rExps = await syncTable(this.database.sharedExpenses, 'shared_expenses', userId, this.client!, sharedExpenseToRow, rowToSharedExpense, this.database);
+          const rBudget = await syncTable(this.database.budgetItems, 'budget_items', userId, this.client!, budgetItemToRow, rowToBudgetItem, this.database);
+          const rLoans = await syncTable(this.database.loans, 'loans', userId, this.client!, loanToRow, rowToLoan, this.database);
+          const rGoals = await syncTable(this.database.savingsGoals, 'savings_goals', userId, this.client!, goalToRow, rowToGoal, this.database);
+          const rNw = await syncTable(this.database.netWorthItems, 'net_worth_items', userId, this.client!, netWorthItemToRow, rowToNetWorthItem, this.database);
+          const rSnaps = await syncTable(this.database.netWorthSnapshots, 'net_worth_snapshots', userId, this.client!, snapshotToRow, rowToSnapshot, this.database);
 
           const now = new Date().toISOString();
           await kvSet(`${LAST_SYNC_KEY}:${userId}`, now, this.database);
           const pending = await this.countPending(userId);
           this.setState({ status: 'idle', lastSyncAt: now, lastError: null, pendingPush: pending });
 
-          if (r1.pulled + r2.pulled + r3.pulled + r4.pulled + r5.pulled + r6.pulled > 0) {
+          const pulledTotal =
+            rPeople.pulled +
+            rCats.pulled +
+            rAccs.pulled +
+            rExps.pulled +
+            rBudget.pulled +
+            rLoans.pulled +
+            rGoals.pulled +
+            rNw.pulled +
+            rSnaps.pulled;
+          if (pulledTotal > 0) {
             this.onDataUpdated?.();
           }
         } catch (err) {

@@ -87,6 +87,7 @@ interface InlineAmountCellProps {
   ariaLabel: string;
   className?: string;
   suffix?: string;
+  allowNegative?: boolean;
   formatDisplay?: (val: number) => string;
 }
 
@@ -95,6 +96,7 @@ export function InlineAmountCell({
   onCommit,
   ariaLabel,
   className,
+  allowNegative = false,
   formatDisplay
 }: InlineAmountCellProps) {
   const [editing, setEditing] = useState(false);
@@ -115,7 +117,7 @@ export function InlineAmountCell({
   const commit = () => {
     setEditing(false);
     const parsed = parseNorwegianNumber(draft);
-    if (parsed === null || parsed < 0) {
+    if (parsed === null || (!allowNegative && parsed < 0)) {
       setDraft(String(value));
       return;
     }

@@ -7,12 +7,23 @@ import type {
   Loan,
   NetWorthItem,
   NetWorthSnapshot,
-  SavingsGoal
+  Person,
+  SavingsGoal,
+  SharedAccount,
+  SharedExpense
 } from './types';
-import { buildDefaultCategories, buildSampleData } from './defaults';
+import {
+  buildDefaultCategories,
+  buildDefaultPerson,
+  buildSampleData,
+  buildSampleSharedSetup
+} from './defaults';
 import { currentMonth } from './format';
 
 export class GrunkrDB extends Dexie {
+  people!: Table<Person, string>;
+  sharedAccounts!: Table<SharedAccount, string>;
+  sharedExpenses!: Table<SharedExpense, string>;
   categories!: Table<Category, string>;
   budgetItems!: Table<BudgetItem, string>;
   loans!: Table<Loan, string>;
@@ -32,6 +43,29 @@ export class GrunkrDB extends Dexie {
       netWorthSnapshots: 'id, userId, month, updatedAt, [userId+dirty]',
       kv: 'key'
     });
+    this.version(2)
+      .stores({
+        people: 'id, userId, updatedAt, [userId+dirty]',
+        sharedAccounts: 'id, userId, updatedAt, [userId+dirty]',
+        sharedExpenses: 'id, userId, accountId, updatedAt, [userId+dirty]',
+        categories: 'id, userId, kind, updatedAt, [userId+dirty]',
+        budgetItems: 'id, userId, kind, categoryId, personId, month, recurrence, updatedAt, [userId+dirty]',
+        loans: 'id, userId, updatedAt, [userId+dirty]',
+        savingsGoals: 'id, userId, updatedAt, [userId+dirty]',
+        netWorthItems: 'id, userId, kind, updatedAt, [userId+dirty]',
+        netWorthSnapshots: 'id, userId, month, updatedAt, [userId+dirty]',
+        kv: 'key'
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table('budgetItems')
+          .toCollection()
+          .modify((item: Partial<BudgetItem>) => {
+            if (item.personId === undefined) {
+              item.personId = null;
+            }
+          });
+      });
   }
 }
 
@@ -59,6 +93,9 @@ export async function kvSet(key: string, value: unknown, database: GrunkrDB = db
 }
 
 export interface UserDataset {
+  people: Person[];
+  sharedAccounts: SharedAccount[];
+  sharedExpenses: SharedExpense[];
   categories: Category[];
   budgetItems: BudgetItem[];
   loans: Loan[];
@@ -68,7 +105,20 @@ export interface UserDataset {
 }
 
 export async function loadUserDataset(userId: string, database: GrunkrDB = db): Promise<UserDataset> {
-  const [categories, budgetItems, loans, savingsGoals, netWorthItems, netWorthSnapshots] = await Promise.all([
+  const [
+    people,
+    sharedAccounts,
+    sharedExpenses,
+    categories,
+    budgetItems,
+    loans,
+    savingsGoals,
+    netWorthItems,
+    netWorthSnapshots
+  ] = await Promise.all([
+    database.people.where('userId').equals(userId).toArray(),
+    database.sharedAccounts.where('userId').equals(userId).toArray(),
+    database.sharedExpenses.where('userId').equals(userId).toArray(),
     database.categories.where('userId').equals(userId).toArray(),
     database.budgetItems.where('userId').equals(userId).toArray(),
     database.loans.where('userId').equals(userId).toArray(),
@@ -78,8 +128,11 @@ export async function loadUserDataset(userId: string, database: GrunkrDB = db): 
   ]);
 
   return {
+    people: people.filter((p) => !p.deleted).sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'nb')),
+    sharedAccounts: sharedAccounts.filter((a) => !a.deleted).sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'nb')),
+    sharedExpenses: sharedExpenses.filter((e) => !e.deleted).sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'nb')),
     categories: categories.filter((c) => !c.deleted).sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'nb')),
-    budgetItems: budgetItems.filter((i) => !i.deleted),
+    budgetItems: budgetItems.filter((i) => !i.deleted).map((i) => ({ ...i, personId: i.personId ?? null })),
     loans: loans.filter((l) => !l.deleted).sort((a, b) => a.name.localeCompare(b.name, 'nb')),
     savingsGoals: savingsGoals.filter((g) => !g.deleted).sort((a, b) => a.name.localeCompare(b.name, 'nb')),
     netWorthItems: netWorthItems.filter((i) => !i.deleted).sort((a, b) => a.category.localeCompare(b.category, 'nb') || a.name.localeCompare(b.name, 'nb')),
@@ -110,6 +163,51 @@ export async function seedDefaultCategoriesIfNeeded(userId: string, database: Gr
   return result;
 }
 
+export async function seedDefaultPeopleIfNeeded(userId: string, database: GrunkrDB = db): Promise<Person[]> {
+  let didSeed = false;
+  const result = await database.transaction('rw', [database.people, database.kv], async () => {
+    const existing = await database.people.where('userId').equals(userId).toArray();
+    const active = existing.filter((p) => !p.deleted);
+    if (active.length > 0) return active;
+
+    const seededRow = await database.kv.get(`people_seeded:${userId}`);
+    if (seededRow?.value) return active;
+
+    const def = buildDefaultPerson(userId);
+    await database.people.put(def);
+    await database.kv.put({ key: `people_seeded:${userId}`, value: true });
+    didSeed = true;
+    return [def];
+  });
+
+  if (didSeed) {
+    emitLocalDataChange();
+  }
+  return result;
+}
+
+export async function loadSampleSharedSetupIntoDb(userId: string, database: GrunkrDB = db): Promise<void> {
+  const sample = buildSampleSharedSetup(userId);
+  const now = new Date().toISOString();
+
+  await database.transaction(
+    'rw',
+    [database.people, database.sharedAccounts, database.sharedExpenses, database.kv],
+    async () => {
+      const existingPeople = (await database.people.where('userId').equals(userId).toArray()).filter((p) => !p.deleted);
+      // Remove untouched single default "Meg" profile when loading BE/KL/AME sample
+      if (existingPeople.length === 1 && existingPeople[0].name === 'Meg') {
+        await database.people.put({ ...existingPeople[0], deleted: true, updatedAt: now, dirty: 1 });
+      }
+      await database.people.bulkPut(sample.people);
+      await database.sharedAccounts.bulkPut(sample.sharedAccounts);
+      await database.sharedExpenses.bulkPut(sample.sharedExpenses);
+      await database.kv.put({ key: `people_seeded:${userId}`, value: true });
+    }
+  );
+  emitLocalDataChange();
+}
+
 export async function loadSampleDataIntoDb(
   userId: string,
   month: string = currentMonth(),
@@ -117,15 +215,35 @@ export async function loadSampleDataIntoDb(
 ): Promise<void> {
   const cats = await seedDefaultCategoriesIfNeeded(userId, database);
   const sample = buildSampleData(userId, cats, month);
+  const now = new Date().toISOString();
+
   await database.transaction(
     'rw',
-    [database.budgetItems, database.loans, database.savingsGoals, database.netWorthItems, database.netWorthSnapshots],
+    [
+      database.people,
+      database.sharedAccounts,
+      database.sharedExpenses,
+      database.budgetItems,
+      database.loans,
+      database.savingsGoals,
+      database.netWorthItems,
+      database.netWorthSnapshots,
+      database.kv
+    ],
     async () => {
+      const existingPeople = (await database.people.where('userId').equals(userId).toArray()).filter((p) => !p.deleted);
+      if (existingPeople.length === 1 && existingPeople[0].name === 'Meg') {
+        await database.people.put({ ...existingPeople[0], deleted: true, updatedAt: now, dirty: 1 });
+      }
+      await database.people.bulkPut(sample.people);
+      await database.sharedAccounts.bulkPut(sample.sharedAccounts);
+      await database.sharedExpenses.bulkPut(sample.sharedExpenses);
       await database.budgetItems.bulkPut(sample.budgetItems);
       await database.loans.bulkPut(sample.loans);
       await database.savingsGoals.bulkPut(sample.savingsGoals);
       await database.netWorthItems.bulkPut(sample.netWorthItems);
       await database.netWorthSnapshots.bulkPut(sample.netWorthSnapshots);
+      await database.kv.put({ key: `people_seeded:${userId}`, value: true });
     }
   );
   emitLocalDataChange();
@@ -173,22 +291,20 @@ export async function restoreEntity<T extends { id: string; updatedAt: string; d
 }
 
 export async function countLocalRecords(localUserId = 'local', database: GrunkrDB = db): Promise<number> {
-  const [c, b, l, g, n, s] = await Promise.all([
+  const [p, sa, se, b, l, g, n, s] = await Promise.all([
+    database.people.where('userId').equals(localUserId).filter((r) => !r.deleted).count(),
+    database.sharedAccounts.where('userId').equals(localUserId).filter((r) => !r.deleted).count(),
+    database.sharedExpenses.where('userId').equals(localUserId).filter((r) => !r.deleted).count(),
     database.budgetItems.where('userId').equals(localUserId).filter((r) => !r.deleted).count(),
     database.loans.where('userId').equals(localUserId).filter((r) => !r.deleted).count(),
     database.savingsGoals.where('userId').equals(localUserId).filter((r) => !r.deleted).count(),
     database.netWorthItems.where('userId').equals(localUserId).filter((r) => !r.deleted).count(),
-    database.netWorthSnapshots.where('userId').equals(localUserId).filter((r) => !r.deleted).count(),
     database.categories.where('userId').equals(localUserId).filter((r) => !r.deleted).count()
   ]);
-  // Only count user data (excluding untouched default categories if no items exist)
-  const contentCount = c + b + l + g + n;
-  return contentCount > 0 ? contentCount + s : 0;
+  const contentCount = sa + se + b + l + g + n;
+  return contentCount > 0 ? contentCount + p + s : 0;
 }
 
-/**
- * Flytter alle lokale poster ('local') over til innlogget Supabase-bruker og markerer dem for opplasting.
- */
 export async function migrateLocalDataToUser(
   targetUserId: string,
   localUserId = 'local',
@@ -200,6 +316,9 @@ export async function migrateLocalDataToUser(
   await database.transaction(
     'rw',
     [
+      database.people,
+      database.sharedAccounts,
+      database.sharedExpenses,
       database.categories,
       database.budgetItems,
       database.loans,
@@ -224,7 +343,10 @@ export async function migrateLocalDataToUser(
         migrated += rows.length;
       };
 
+      await migrateTable(database.people);
       await migrateTable(database.categories);
+      await migrateTable(database.sharedAccounts);
+      await migrateTable(database.sharedExpenses);
       await migrateTable(database.budgetItems);
       await migrateTable(database.loans);
       await migrateTable(database.savingsGoals);
@@ -243,6 +365,9 @@ export async function clearUserData(userId: string, database: GrunkrDB = db): Pr
   await database.transaction(
     'rw',
     [
+      database.people,
+      database.sharedAccounts,
+      database.sharedExpenses,
       database.categories,
       database.budgetItems,
       database.loans,
@@ -253,13 +378,17 @@ export async function clearUserData(userId: string, database: GrunkrDB = db): Pr
     ],
     async () => {
       await Promise.all([
+        database.people.where('userId').equals(userId).delete(),
+        database.sharedAccounts.where('userId').equals(userId).delete(),
+        database.sharedExpenses.where('userId').equals(userId).delete(),
         database.categories.where('userId').equals(userId).delete(),
         database.budgetItems.where('userId').equals(userId).delete(),
         database.loans.where('userId').equals(userId).delete(),
         database.savingsGoals.where('userId').equals(userId).delete(),
         database.netWorthItems.where('userId').equals(userId).delete(),
         database.netWorthSnapshots.where('userId').equals(userId).delete(),
-        database.kv.delete(`categories_seeded:${userId}`)
+        database.kv.delete(`categories_seeded:${userId}`),
+        database.kv.delete(`people_seeded:${userId}`)
       ]);
     }
   );
@@ -269,7 +398,7 @@ export async function clearUserData(userId: string, database: GrunkrDB = db): Pr
 export async function exportUserBackup(userId: string, database: GrunkrDB = db): Promise<GrunkrBackup> {
   const data = await loadUserDataset(userId, database);
   return {
-    version: 1,
+    version: 2,
     app: 'grunkr',
     exportedAt: new Date().toISOString(),
     ...data
@@ -296,6 +425,9 @@ export async function importUserBackup(
   await database.transaction(
     'rw',
     [
+      database.people,
+      database.sharedAccounts,
+      database.sharedExpenses,
       database.categories,
       database.budgetItems,
       database.loans,
@@ -304,8 +436,13 @@ export async function importUserBackup(
       database.netWorthSnapshots
     ],
     async () => {
+      if (backup.people) await database.people.bulkPut(stamp(backup.people));
+      if (backup.sharedAccounts) await database.sharedAccounts.bulkPut(stamp(backup.sharedAccounts));
+      if (backup.sharedExpenses) await database.sharedExpenses.bulkPut(stamp(backup.sharedExpenses));
       await database.categories.bulkPut(stamp(backup.categories));
-      await database.budgetItems.bulkPut(stamp(backup.budgetItems));
+      await database.budgetItems.bulkPut(
+        stamp(backup.budgetItems.map((b) => ({ ...b, personId: b.personId ?? null })))
+      );
       await database.loans.bulkPut(stamp(backup.loans));
       await database.savingsGoals.bulkPut(stamp(backup.savingsGoals));
       await database.netWorthItems.bulkPut(stamp(backup.netWorthItems));

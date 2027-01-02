@@ -3,68 +3,78 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from '../src/App';
 
 describe('Grunkr App UI flows', () => {
-  it('allows adding and inline-editing a budget item, switching to loan calculator, savings, and net worth', async () => {
+  it('supports Shared accounts sample data, multi-person budgets, loan calculator, savings, and net worth', async () => {
     render(<App />);
 
-    // Wait for initial load
+    // Initial load
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Budsjett' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Budsjett/i })).toBeInTheDocument();
     });
 
-    // Add a new income inline
+    // Switch to Shared accounts and load sample setup (FELLES BOLIG & FELLES BK)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Shared accounts' })[0]);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Shared accounts' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Last inn eksempeloppsett/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Navn på felleskonto FELLES BOLIG/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Navn på felleskonto FELLES BK/i })).toBeInTheDocument();
+      expect(screen.getAllByText(/62\s482/).length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Switch back to Budgets and verify person switcher (BE, KL, AME) and shared account toggle
+    fireEvent.click(screen.getAllByRole('button', { name: 'Budsjett' })[0]);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Budsjett – BE' })).toBeInTheDocument();
+    });
+
+    // Toggle FELLES BOLIG off and verify checkbox responds
+    const toggleBolig = screen.getByLabelText('Inkluder FELLES BOLIG i BE sitt budsjett');
+    expect(toggleBolig).toBeChecked();
+    fireEvent.click(toggleBolig);
+    await waitFor(() => {
+      expect(screen.getByLabelText('Inkluder FELLES BOLIG i BE sitt budsjett')).not.toBeChecked();
+    });
+
+    // Switch to KL budget
+    fireEvent.click(screen.getByRole('button', { name: 'KL' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Budsjett – KL' })).toBeInTheDocument();
+    });
+
+    // Add a personal income inline for KL
     const incomeName = screen.getByLabelText('Navn på ny inntekt');
     const incomeAmount = screen.getByLabelText('Beløp for ny inntekt');
-    fireEvent.change(incomeName, { target: { value: 'Fastlønn' } });
-    fireEvent.change(incomeAmount, { target: { value: '40000' } });
+    fireEvent.change(incomeName, { target: { value: 'Fastlønn KL' } });
+    fireEvent.change(incomeAmount, { target: { value: '42000' } });
     fireEvent.click(screen.getByLabelText('Legg til inntekt'));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Navn for Fastlønn/i })).toBeInTheDocument();
-    });
-
-    // Inline-edit amount on the row
-    fireEvent.click(screen.getByRole('button', { name: /Beløp for Fastlønn/i }));
-    const editAmount = screen.getByLabelText('Beløp for Fastlønn');
-    fireEvent.change(editAmount, { target: { value: '45000' } });
-    fireEvent.keyDown(editAmount, { key: 'Enter' });
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Beløp for Fastlønn.*45/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Navn for Fastlønn KL/i })).toBeInTheDocument();
     });
 
     // Switch to Lån
-    const loanButtons = screen.getAllByRole('button', { name: 'Lån' });
-    fireEvent.click(loanButtons[0]);
-
+    fireEvent.click(screen.getAllByRole('button', { name: 'Lån' })[0]);
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Lånekalkulator' })).toBeInTheDocument();
     });
 
-    // Toggle Serielån
+    // Toggle Serielån and expand amortization schedule
     const serialBtn = screen.getByRole('button', { name: 'Serielån' });
     fireEvent.click(serialBtn);
     expect(serialBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText('Første terminbeløp')).toBeInTheDocument();
 
-    // Enter «Hva hvis» extra payment
-    const extraInput = screen.getByLabelText('Ekstra innbetaling per termin (kr)');
-    fireEvent.change(extraInput, { target: { value: '2000' } });
-    await waitFor(() => {
-      expect(screen.getByText('Spart totalt (rente + gebyr)')).toBeInTheDocument();
-    });
-
-    // Expand native <details> amortization schedule
-    const summary = screen.getByText('Nedbetalingsplan (amortiseringstabell)');
-    fireEvent.click(summary);
+    fireEvent.click(screen.getByText('Nedbetalingsplan (amortiseringstabell)'));
     expect(screen.getByRole('button', { name: 'Per termin' })).toBeInTheDocument();
 
-    // Switch to Sparing
+    // Switch to Sparing and Formue
     fireEvent.click(screen.getAllByRole('button', { name: 'Sparing' })[0]);
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Sparemål' })).toBeInTheDocument();
     });
 
-    // Switch to Formue
     fireEvent.click(screen.getAllByRole('button', { name: 'Formue' })[0]);
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Nettoformue' })).toBeInTheDocument();

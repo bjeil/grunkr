@@ -264,3 +264,126 @@ create policy net_worth_snapshots_update_own on grunkr.net_worth_snapshots
   for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
 create policy net_worth_snapshots_delete_own on grunkr.net_worth_snapshots
   for delete to authenticated using (user_id = (select auth.uid()));
+
+-- 7. Personer (brukes både i Shared accounts og for personlige budsjetter)
+create table if not exists grunkr.people (
+  id uuid primary key,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 80),
+  ownership_share numeric(10, 4) not null default 0 check (ownership_share >= 0),
+  color text not null default '#0f6e56',
+  included_shared_account_ids jsonb not null default '[]'::jsonb,
+  sort_order integer not null default 0,
+  updated_at timestamptz not null default now(),
+  deleted boolean not null default false
+);
+
+create index if not exists people_user_id_idx on grunkr.people(user_id);
+create index if not exists people_user_updated_idx on grunkr.people(user_id, updated_at);
+
+-- 8. Felleskontoer (Shared accounts)
+create table if not exists grunkr.shared_accounts (
+  id uuid primary key,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 120),
+  description text not null default '',
+  sort_order integer not null default 0,
+  updated_at timestamptz not null default now(),
+  deleted boolean not null default false
+);
+
+create index if not exists shared_accounts_user_id_idx on grunkr.shared_accounts(user_id);
+create index if not exists shared_accounts_user_updated_idx on grunkr.shared_accounts(user_id, updated_at);
+
+-- 9. Gjentakende fellesutgifter (støtter også negative justeringer/skattefordel)
+create table if not exists grunkr.shared_expenses (
+  id uuid primary key,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  account_id uuid not null references grunkr.shared_accounts(id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 160),
+  group_label text not null default '',
+  amount numeric(12, 2) not null default 0,
+  split_type text not null check (split_type in ('even', 'ownership', 'percentage', 'absolute')),
+  participant_ids jsonb not null default '[]'::jsonb,
+  split_shares jsonb not null default '{}'::jsonb,
+  note text not null default '',
+  sort_order integer not null default 0,
+  updated_at timestamptz not null default now(),
+  deleted boolean not null default false
+);
+
+create index if not exists shared_expenses_user_id_idx on grunkr.shared_expenses(user_id);
+create index if not exists shared_expenses_user_updated_idx on grunkr.shared_expenses(user_id, updated_at);
+create index if not exists shared_expenses_account_id_idx on grunkr.shared_expenses(account_id);
+
+-- Koble personlige budsjettposter til person
+alter table grunkr.budget_items
+  add column if not exists person_id uuid references grunkr.people(id) on delete set null;
+create index if not exists budget_items_person_id_idx on grunkr.budget_items(person_id);
+
+-- LWW-triggere for nye tabeller
+drop trigger if exists people_lww_guard on grunkr.people;
+create trigger people_lww_guard
+  before update on grunkr.people
+  for each row execute function grunkr.enforce_lww_updated_at();
+
+drop trigger if exists shared_accounts_lww_guard on grunkr.shared_accounts;
+create trigger shared_accounts_lww_guard
+  before update on grunkr.shared_accounts
+  for each row execute function grunkr.enforce_lww_updated_at();
+
+drop trigger if exists shared_expenses_lww_guard on grunkr.shared_expenses;
+create trigger shared_expenses_lww_guard
+  before update on grunkr.shared_expenses
+  for each row execute function grunkr.enforce_lww_updated_at();
+
+grant select, insert, update, delete on all tables in schema grunkr to authenticated;
+
+alter table grunkr.people enable row level security;
+alter table grunkr.shared_accounts enable row level security;
+alter table grunkr.shared_expenses enable row level security;
+
+-- people policies
+drop policy if exists people_select_own on grunkr.people;
+drop policy if exists people_insert_own on grunkr.people;
+drop policy if exists people_update_own on grunkr.people;
+drop policy if exists people_delete_own on grunkr.people;
+
+create policy people_select_own on grunkr.people
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy people_insert_own on grunkr.people
+  for insert to authenticated with check (user_id = (select auth.uid()));
+create policy people_update_own on grunkr.people
+  for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy people_delete_own on grunkr.people
+  for delete to authenticated using (user_id = (select auth.uid()));
+
+-- shared_accounts policies
+drop policy if exists shared_accounts_select_own on grunkr.shared_accounts;
+drop policy if exists shared_accounts_insert_own on grunkr.shared_accounts;
+drop policy if exists shared_accounts_update_own on grunkr.shared_accounts;
+drop policy if exists shared_accounts_delete_own on grunkr.shared_accounts;
+
+create policy shared_accounts_select_own on grunkr.shared_accounts
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy shared_accounts_insert_own on grunkr.shared_accounts
+  for insert to authenticated with check (user_id = (select auth.uid()));
+create policy shared_accounts_update_own on grunkr.shared_accounts
+  for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy shared_accounts_delete_own on grunkr.shared_accounts
+  for delete to authenticated using (user_id = (select auth.uid()));
+
+-- shared_expenses policies
+drop policy if exists shared_expenses_select_own on grunkr.shared_expenses;
+drop policy if exists shared_expenses_insert_own on grunkr.shared_expenses;
+drop policy if exists shared_expenses_update_own on grunkr.shared_expenses;
+drop policy if exists shared_expenses_delete_own on grunkr.shared_expenses;
+
+create policy shared_expenses_select_own on grunkr.shared_expenses
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy shared_expenses_insert_own on grunkr.shared_expenses
+  for insert to authenticated with check (user_id = (select auth.uid()));
+create policy shared_expenses_update_own on grunkr.shared_expenses
+  for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy shared_expenses_delete_own on grunkr.shared_expenses
+  for delete to authenticated using (user_id = (select auth.uid()));

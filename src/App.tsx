@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Calculator, PiggyBank, Settings, TrendingUp, Wallet } from 'lucide-react';
+import { Calculator, PiggyBank, Settings, TrendingUp, Users, Wallet } from 'lucide-react';
 import type {
   AppTab,
   BudgetItem,
@@ -8,7 +8,10 @@ import type {
   Loan,
   NetWorthItem,
   NetWorthSnapshot,
+  Person,
   SavingsGoal,
+  SharedAccount,
+  SharedExpense,
   SyncState
 } from './lib/types';
 import {
@@ -18,11 +21,13 @@ import {
   exportUserBackup,
   importUserBackup,
   loadSampleDataIntoDb,
+  loadSampleSharedSetupIntoDb,
   loadUserDataset,
   migrateLocalDataToUser,
   restoreEntity,
   saveEntity,
   seedDefaultCategoriesIfNeeded,
+  seedDefaultPeopleIfNeeded,
   softDeleteEntity,
   type UserDataset
 } from './lib/db';
@@ -37,6 +42,7 @@ import {
   subscribeColorScheme
 } from './lib/theme';
 import { BudgetView } from './features/BudgetView';
+import { SharedAccountsView } from './features/SharedAccountsView';
 import { LoanView } from './features/LoanView';
 import { SavingsView } from './features/SavingsView';
 import { NetWorthView } from './features/NetWorthView';
@@ -44,15 +50,19 @@ import { SettingsView } from './features/SettingsView';
 import { Toast, type ToastMessage } from './components/Toast';
 import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 
-const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof Wallet }> = [
-  { id: 'budget', label: 'Budsjett', icon: Wallet },
-  { id: 'loan', label: 'Lån', icon: Calculator },
-  { id: 'savings', label: 'Sparing', icon: PiggyBank },
-  { id: 'networth', label: 'Formue', icon: TrendingUp },
-  { id: 'settings', label: 'Innstillinger', icon: Settings }
+const NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string; icon: typeof Wallet }> = [
+  { id: 'budget', label: 'Budsjett', mobileLabel: 'Budsjett', icon: Wallet },
+  { id: 'shared', label: 'Shared accounts', mobileLabel: 'Felles', icon: Users },
+  { id: 'loan', label: 'Lån', mobileLabel: 'Lån', icon: Calculator },
+  { id: 'savings', label: 'Sparing', mobileLabel: 'Sparing', icon: PiggyBank },
+  { id: 'networth', label: 'Formue', mobileLabel: 'Formue', icon: TrendingUp },
+  { id: 'settings', label: 'Innstillinger', mobileLabel: 'Mer', icon: Settings }
 ];
 
 const EMPTY_DATASET: UserDataset = {
+  people: [],
+  sharedAccounts: [],
+  sharedExpenses: [],
   categories: [],
   budgetItems: [],
   loans: [],
@@ -64,6 +74,7 @@ const EMPTY_DATASET: UserDataset = {
 export function App() {
   const [tab, setTab] = useState<AppTab>('budget');
   const [month, setMonth] = useState<string>(() => currentMonth());
+  const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [authUserId, setAuthUserId] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState('Lokal modus');
   const [dataset, setDataset] = useState<UserDataset>(EMPTY_DATASET);
@@ -74,6 +85,7 @@ export function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const toastIdRef = useRef(0);
+  const initializedPersonRef = useRef(false);
 
   const activeUserId = authUserId ?? LOCAL_USER_ID;
 
@@ -87,9 +99,17 @@ export function App() {
   }, []);
 
   const refreshData = useCallback(async (uid: string) => {
-    await seedDefaultCategoriesIfNeeded(uid);
+    await Promise.all([seedDefaultCategoriesIfNeeded(uid), seedDefaultPeopleIfNeeded(uid)]);
     const data = await loadUserDataset(uid);
     setDataset(data);
+
+    setSelectedPersonId((prev) => {
+      if (prev && data.people.some((p) => p.id === prev)) return prev;
+      if (prev === null && initializedPersonRef.current) return null;
+      initializedPersonRef.current = true;
+      return data.people[0]?.id ?? null;
+    });
+
     if (uid !== LOCAL_USER_ID) {
       const localCount = await countLocalRecords(LOCAL_USER_ID);
       setLocalPendingMigrationCount(localCount);
@@ -98,13 +118,11 @@ export function App() {
     }
   }, []);
 
-  // Theme initialization & cross-tab sync
   useEffect(() => {
     applyColorScheme(themePref);
     return subscribeColorScheme((next) => setThemePref(next));
   }, []);
 
-  // Auth & SyncManager bootstrap
   useEffect(() => {
     let active = true;
     const unsubSync = syncManager.subscribe(setSyncState);
@@ -146,6 +164,53 @@ export function App() {
   const handleChangeTheme = (pref: ColorSchemePreference) => {
     setThemePref(pref);
     setColorSchemePreference(pref);
+  };
+
+  // People handlers
+  const handleSavePerson = async (person: Person) => {
+    await saveEntity(db.people, person);
+    await refreshData(activeUserId);
+  };
+
+  const handleDeletePerson = async (person: Person) => {
+    const prev = await softDeleteEntity(db.people, person.id);
+    await refreshData(activeUserId);
+    if (prev) {
+      showToast(`Slettet person «${person.name}».`, 'Angre', () => {
+        void restoreEntity(db.people, prev).then(() => refreshData(activeUserId));
+      });
+    }
+  };
+
+  // Shared accounts & expenses handlers
+  const handleSaveSharedAccount = async (account: SharedAccount) => {
+    await saveEntity(db.sharedAccounts, account);
+    await refreshData(activeUserId);
+  };
+
+  const handleDeleteSharedAccount = async (account: SharedAccount) => {
+    const prev = await softDeleteEntity(db.sharedAccounts, account.id);
+    await refreshData(activeUserId);
+    if (prev) {
+      showToast(`Slettet felleskonto «${account.name}».`, 'Angre', () => {
+        void restoreEntity(db.sharedAccounts, prev).then(() => refreshData(activeUserId));
+      });
+    }
+  };
+
+  const handleSaveSharedExpense = async (expense: SharedExpense) => {
+    await saveEntity(db.sharedExpenses, expense);
+    await refreshData(activeUserId);
+  };
+
+  const handleDeleteSharedExpense = async (expense: SharedExpense) => {
+    const prev = await softDeleteEntity(db.sharedExpenses, expense.id);
+    await refreshData(activeUserId);
+    if (prev) {
+      showToast(`Slettet fellesutgift «${expense.name}».`, 'Angre', () => {
+        void restoreEntity(db.sharedExpenses, prev).then(() => refreshData(activeUserId));
+      });
+    }
   };
 
   // Budget handlers
@@ -254,12 +319,23 @@ export function App() {
 
   const handleLoadSample = async () => {
     await loadSampleDataIntoDb(activeUserId, month);
-    await refreshData(activeUserId);
-    showToast('Eksempeldata lastet inn.');
+    const data = await loadUserDataset(activeUserId);
+    setDataset(data);
+    setSelectedPersonId(data.people[0]?.id ?? null);
+    showToast('Eksempeldata lastet inn (BE, KL, AME, FELLES BOLIG & FELLES BK).');
+  };
+
+  const handleLoadSampleShared = async () => {
+    await loadSampleSharedSetupIntoDb(activeUserId);
+    const data = await loadUserDataset(activeUserId);
+    setDataset(data);
+    setSelectedPersonId(data.people[0]?.id ?? null);
+    showToast('Eksempeloppsett for Shared accounts lastet inn.');
   };
 
   const handleClearAll = async () => {
     await clearUserData(activeUserId);
+    initializedPersonRef.current = false;
     await refreshData(activeUserId);
   };
 
@@ -342,6 +418,13 @@ export function App() {
             userId={activeUserId}
             month={month}
             onMonthChange={setMonth}
+            people={dataset.people}
+            selectedPersonId={selectedPersonId}
+            onSelectPerson={setSelectedPersonId}
+            onSavePerson={handleSavePerson}
+            sharedAccounts={dataset.sharedAccounts}
+            sharedExpenses={dataset.sharedExpenses}
+            onOpenSharedAccounts={() => setTab('shared')}
             categories={dataset.categories}
             items={dataset.budgetItems}
             onSaveItem={handleSaveBudgetItem}
@@ -349,9 +432,28 @@ export function App() {
             onDeleteItem={handleDeleteBudgetItem}
             onLoadSample={handleLoadSample}
           />
+        ) : tab === 'shared' ? (
+          <SharedAccountsView
+            userId={activeUserId}
+            people={dataset.people}
+            sharedAccounts={dataset.sharedAccounts}
+            sharedExpenses={dataset.sharedExpenses}
+            onSavePerson={handleSavePerson}
+            onDeletePerson={handleDeletePerson}
+            onSaveAccount={handleSaveSharedAccount}
+            onDeleteAccount={handleDeleteSharedAccount}
+            onSaveExpense={handleSaveSharedExpense}
+            onDeleteExpense={handleDeleteSharedExpense}
+            onLoadSampleShared={handleLoadSampleShared}
+            onOpenPersonBudget={(personId) => {
+              setSelectedPersonId(personId);
+              setTab('budget');
+            }}
+          />
         ) : tab === 'loan' ? (
           <LoanView
             userId={activeUserId}
+            defaultPersonId={selectedPersonId ?? dataset.people[0]?.id ?? null}
             loans={dataset.loans}
             categories={dataset.categories}
             onSaveLoan={handleSaveLoan}
@@ -388,6 +490,7 @@ export function App() {
             syncState={syncState}
             localPendingMigrationCount={localPendingMigrationCount}
             themePref={themePref}
+            people={dataset.people}
             categories={dataset.categories}
             budgetItems={dataset.budgetItems}
             onChangeTheme={handleChangeTheme}
@@ -409,7 +512,7 @@ export function App() {
       </main>
 
       <nav className="mobile-nav" aria-label="Mobilnavigasjon">
-        {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
+        {NAV_ITEMS.map(({ id, mobileLabel, icon: Icon }) => (
           <button
             key={id}
             type="button"
@@ -418,7 +521,7 @@ export function App() {
             onClick={() => setTab(id)}
           >
             <Icon size={19} aria-hidden="true" />
-            <span>{label === 'Innstillinger' ? 'Mer' : label}</span>
+            <span>{mobileLabel}</span>
           </button>
         ))}
       </nav>

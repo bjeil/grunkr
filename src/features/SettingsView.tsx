@@ -18,6 +18,7 @@ import type {
   Category,
   ColorSchemePreference,
   ItemKind,
+  Person,
   SyncState
 } from '../lib/types';
 import { CATEGORY_COLOR_PALETTE } from '../lib/defaults';
@@ -36,6 +37,7 @@ interface SettingsViewProps {
   syncState: SyncState;
   localPendingMigrationCount: number;
   themePref: ColorSchemePreference;
+  people: Person[];
   categories: Category[];
   budgetItems: BudgetItem[];
   onChangeTheme: (pref: ColorSchemePreference) => void;
@@ -59,6 +61,7 @@ export function SettingsView({
   syncState,
   localPendingMigrationCount,
   themePref,
+  people,
   categories,
   budgetItems,
   onChangeTheme,
@@ -368,7 +371,7 @@ export function SettingsView({
               type="button"
               className="btn"
               onClick={() => {
-                const csv = exportBudgetItemsToCsv(budgetItems, categories);
+                const csv = exportBudgetItemsToCsv(budgetItems, categories, people);
                 triggerFileDownload(`grunkr-budsjett-${new Date().toISOString().slice(0, 10)}.csv`, csv, 'text/csv;charset=utf-8');
                 setDataMessage({ kind: 'ok', text: 'Budsjett eksportert som CSV.' });
               }}
