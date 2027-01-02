@@ -18,6 +18,7 @@ interface CsvImportDialogProps {
   open: boolean;
   onClose: () => void;
   userId: string;
+  personId: string | null;
   month: string;
   categories: Category[];
   existingItems: BudgetItem[];
@@ -28,6 +29,7 @@ export function CsvImportDialog({
   open,
   onClose,
   userId,
+  personId,
   month,
   categories,
   existingItems,
@@ -107,6 +109,7 @@ export function CsvImportDialog({
         kind: c.kind,
         name: c.name,
         categoryId: c.categoryId,
+        personId,
         amount: c.amount,
         recurrence: 'one_time',
         month: c.month,

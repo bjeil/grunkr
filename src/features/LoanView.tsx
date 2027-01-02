@@ -24,6 +24,7 @@ import { LoanBreakdownChart } from '../components/SvgCharts';
 
 interface LoanViewProps {
   userId: string;
+  defaultPersonId: string | null;
   loans: Loan[];
   categories: Category[];
   onSaveLoan: (loan: Loan) => Promise<void>;
@@ -122,6 +123,7 @@ function NumericInput({
 
 export function LoanView({
   userId,
+  defaultPersonId,
   loans,
   categories,
   onSaveLoan,
@@ -204,6 +206,7 @@ export function LoanView({
       kind: 'expense',
       name: form.name.trim() || 'Lån',
       categoryId: boligCat,
+      personId: defaultPersonId,
       amount: Math.round(monthlyAmount),
       recurrence: 'recurring',
       month: form.startMonth || currentMonth(),

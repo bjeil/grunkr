@@ -8,6 +8,25 @@ export interface ResolvedBudgetItem {
   isSkipped: boolean;
 }
 
+export interface SharedContribution {
+  accountId: string;
+  accountName: string;
+  amount: number;
+  color: string;
+}
+
+export function filterBudgetItemsForPerson(
+  items: BudgetItem[],
+  personId: string | null,
+  fallbackPersonId: string | null
+): BudgetItem[] {
+  const active = items.filter((i) => !i.deleted);
+  if (personId === null) return active;
+  return active.filter(
+    (i) => i.personId === personId || (i.personId === null && personId === fallbackPersonId)
+  );
+}
+
 export function isItemActiveInMonth(item: BudgetItem, month: string): boolean {
   if (item.deleted) return false;
   if (item.recurrence === 'one_time') {
@@ -58,6 +77,8 @@ export interface CategoryTotal {
 export interface MonthlySummary {
   month: string;
   incomeTotal: number;
+  personalExpenseTotal: number;
+  sharedExpenseTotal: number;
   expenseTotal: number;
   balance: number;
   savingsRate: number;
@@ -72,7 +93,8 @@ export interface MonthlySummary {
 function buildCategoryTotals(
   entries: ResolvedBudgetItem[],
   categories: Category[],
-  total: number
+  total: number,
+  sharedContributions: SharedContribution[] = []
 ): CategoryTotal[] {
   const map = new Map<string, { categoryId: string | null; name: string; color: string; amount: number; count: number }>();
   const catById = new Map(categories.filter((c) => !c.deleted).map((c) => [c.id, c]));
@@ -96,6 +118,17 @@ function buildCategoryTotals(
     }
   }
 
+  for (const sc of sharedContributions) {
+    if (Math.abs(sc.amount) < 0.01) continue;
+    map.set(`__shared__:${sc.accountId}`, {
+      categoryId: `__shared__:${sc.accountId}`,
+      name: `Felles: ${sc.accountName}`,
+      color: sc.color,
+      amount: sc.amount,
+      count: 1
+    });
+  }
+
   return Array.from(map.values())
     .sort((a, b) => b.amount - a.amount)
     .map((row) => ({
@@ -107,21 +140,25 @@ function buildCategoryTotals(
 export function computeMonthlySummary(
   items: BudgetItem[],
   categories: Category[],
-  month: string
+  month: string,
+  sharedContributions: SharedContribution[] = []
 ): MonthlySummary {
   const resolved = resolveItemsForMonth(items, month, { includeSkipped: false });
   const incomes = resolved.filter((r) => r.item.kind === 'income');
   const expenses = resolved.filter((r) => r.item.kind === 'expense');
 
   const incomeTotal = incomes.reduce((sum, r) => sum + r.effectiveAmount, 0);
-  const expenseTotal = expenses.reduce((sum, r) => sum + r.effectiveAmount, 0);
+  const personalExpenseTotal = expenses.reduce((sum, r) => sum + r.effectiveAmount, 0);
+  const sharedExpenseTotal = sharedContributions.reduce((sum, sc) => sum + sc.amount, 0);
+  const expenseTotal = personalExpenseTotal + sharedExpenseTotal;
   const balance = incomeTotal - expenseTotal;
   const savingsRate = incomeTotal > 0 ? (balance / incomeTotal) * 100 : 0;
 
-  const fixedExpenseTotal = expenses
+  const fixedPersonalExpenseTotal = expenses
     .filter((r) => r.item.recurrence === 'recurring')
     .reduce((sum, r) => sum + r.effectiveAmount, 0);
-  const oneTimeExpenseTotal = expenseTotal - fixedExpenseTotal;
+  const fixedExpenseTotal = fixedPersonalExpenseTotal + sharedExpenseTotal;
+  const oneTimeExpenseTotal = personalExpenseTotal - fixedPersonalExpenseTotal;
 
   const fixedIncomeTotal = incomes
     .filter((r) => r.item.recurrence === 'recurring')
@@ -131,6 +168,8 @@ export function computeMonthlySummary(
   return {
     month,
     incomeTotal,
+    personalExpenseTotal,
+    sharedExpenseTotal,
     expenseTotal,
     balance,
     savingsRate,
@@ -138,7 +177,7 @@ export function computeMonthlySummary(
     oneTimeExpenseTotal,
     fixedIncomeTotal,
     oneTimeIncomeTotal,
-    expensesByCategory: buildCategoryTotals(expenses, categories, expenseTotal),
+    expensesByCategory: buildCategoryTotals(expenses, categories, expenseTotal, sharedContributions),
     incomeByCategory: buildCategoryTotals(incomes, categories, incomeTotal)
   };
 }
@@ -153,16 +192,18 @@ export interface TrendPoint {
 export function computeMonthlyTrend(
   items: BudgetItem[],
   endMonth: string,
-  months = 6
+  months = 6,
+  sharedExpenseMonthlyTotal = 0
 ): TrendPoint[] {
   return monthRange(endMonth, months).map((m) => {
     const resolved = resolveItemsForMonth(items, m, { includeSkipped: false });
     const income = resolved
       .filter((r) => r.item.kind === 'income')
       .reduce((sum, r) => sum + r.effectiveAmount, 0);
-    const expense = resolved
+    const personalExpense = resolved
       .filter((r) => r.item.kind === 'expense')
       .reduce((sum, r) => sum + r.effectiveAmount, 0);
+    const expense = personalExpense + sharedExpenseMonthlyTotal;
     return { month: m, income, expense, balance: income - expense };
   });
 }

@@ -4,13 +4,17 @@ import {
   loadUserDataset,
   migrateLocalDataToUser,
   saveEntity,
-  seedDefaultCategoriesIfNeeded
+  seedDefaultCategoriesIfNeeded,
+  seedDefaultPeopleIfNeeded
 } from '../src/lib/db';
 import { SyncManager, type SyncClient } from '../src/lib/sync';
 import { createId } from '../src/lib/ids';
 
 function createMockSupabase(initial: Record<string, any[]> = {}) {
   const store: Record<string, any[]> = {
+    people: [],
+    shared_accounts: [],
+    shared_expenses: [],
     categories: [],
     budget_items: [],
     loans: [],
@@ -71,11 +75,43 @@ function createMockSupabase(initial: Record<string, any[]> = {}) {
   return { client, store, callOrder };
 }
 
-describe('Dexie persistence and SyncManager', () => {
-  it('seeds defaults, migrates local data to user, and syncs categories before budget_items with LWW', async () => {
+describe('Dexie v2 persistence and SyncManager', () => {
+  it('seeds defaults, migrates local data to user, and syncs in strict FK order with LWW', async () => {
     const db = new GrunkrDB(`test-db-${createId()}`);
     const cats = await seedDefaultCategoriesIfNeeded('local', db);
+    const people = await seedDefaultPeopleIfNeeded('local', db);
     expect(cats.length).toBeGreaterThanOrEqual(8);
+    expect(people).toHaveLength(1);
+
+    const accId = createId();
+    await saveEntity(db.sharedAccounts, {
+      id: accId,
+      userId: 'local',
+      name: 'FELLES BOLIG',
+      description: '',
+      sortOrder: 0,
+      updatedAt: '2026-12-01T10:00:00.000Z',
+      deleted: false,
+      dirty: 1
+    });
+
+    const expId = createId();
+    await saveEntity(db.sharedExpenses, {
+      id: expId,
+      userId: 'local',
+      accountId: accId,
+      name: 'Villaforsikring',
+      groupLabel: 'Eierandel',
+      amount: 541,
+      splitType: 'ownership',
+      participantIds: [people[0].id],
+      splitShares: {},
+      note: '',
+      sortOrder: 0,
+      updatedAt: '2026-12-01T10:00:00.000Z',
+      deleted: false,
+      dirty: 1
+    });
 
     const itemId = createId();
     await saveEntity(db.budgetItems, {
@@ -84,6 +120,7 @@ describe('Dexie persistence and SyncManager', () => {
       kind: 'expense',
       name: 'Husleie',
       categoryId: cats[0].id,
+      personId: people[0].id,
       amount: 12000,
       recurrence: 'recurring',
       month: '2026-12',
@@ -96,7 +133,7 @@ describe('Dexie persistence and SyncManager', () => {
     });
 
     const migrated = await migrateLocalDataToUser('user-1', 'local', db);
-    expect(migrated).toBe(cats.length + 1);
+    expect(migrated).toBe(cats.length + people.length + 3);
 
     const remoteNewerCatId = createId();
     const { client, store, callOrder } = createMockSupabase({
@@ -119,32 +156,36 @@ describe('Dexie persistence and SyncManager', () => {
     await manager.syncNow();
     manager.stop();
 
-    // Ensure categories synced before budget_items
-    const firstCatIdx = callOrder.indexOf('categories');
-    const firstItemIdx = callOrder.indexOf('budget_items');
-    expect(firstCatIdx).toBeGreaterThanOrEqual(0);
-    expect(firstItemIdx).toBeGreaterThan(firstCatIdx);
+    // Strict FK order: people -> categories -> shared_accounts -> shared_expenses -> budget_items
+    expect(callOrder.indexOf('people')).toBeLessThan(callOrder.indexOf('budget_items'));
+    expect(callOrder.indexOf('categories')).toBeLessThan(callOrder.indexOf('budget_items'));
+    expect(callOrder.indexOf('shared_accounts')).toBeLessThan(callOrder.indexOf('shared_expenses'));
 
-    // Remote row pulled locally
     const data = await loadUserDataset('user-1', db);
     expect(data.categories.some((c) => c.name === 'Fra sky')).toBe(true);
-    // Local row pushed remotely
-    expect(store.budget_items.some((r) => r.id === itemId)).toBe(true);
+    expect(store.shared_accounts.some((r) => r.id === accId)).toBe(true);
+    expect(store.shared_expenses.some((r) => r.id === expId)).toBe(true);
+    expect(store.budget_items.some((r) => r.id === itemId && r.person_id === people[0].id)).toBe(true);
     expect(await manager.countPending('user-1')).toBe(0);
 
     await db.delete();
   });
 
-  it('never creates duplicate default categories when called concurrently (StrictMode)', async () => {
+  it('never creates duplicate default categories or people when called concurrently (StrictMode)', async () => {
     const db = new GrunkrDB(`test-db-concurrent-${createId()}`);
-    const [first, second] = await Promise.all([
+    const [c1, c2, p1, p2] = await Promise.all([
       seedDefaultCategoriesIfNeeded('local', db),
-      seedDefaultCategoriesIfNeeded('local', db)
+      seedDefaultCategoriesIfNeeded('local', db),
+      seedDefaultPeopleIfNeeded('local', db),
+      seedDefaultPeopleIfNeeded('local', db)
     ]);
     const all = await loadUserDataset('local', db);
     expect(all.categories).toHaveLength(10);
-    expect(first).toHaveLength(10);
-    expect(second).toHaveLength(10);
+    expect(c1).toHaveLength(10);
+    expect(c2).toHaveLength(10);
+    expect(all.people).toHaveLength(1);
+    expect(p1).toHaveLength(1);
+    expect(p2).toHaveLength(1);
     await db.delete();
   });
 });

@@ -6,12 +6,17 @@ Implementerer idéen **Økonomi** (Grunkr) fra [`bjeil/notes`](https://github.co
 
 ## Funksjoner
 
-- **Redigerbart budsjett (Budsjett)**:
-  - Månedlige inntekter og utgifter med kategorier (bolig, mat, transport, abonnementer, strøm & forsikring osv.).
+- **Shared accounts (Felleskontoer)**:
+  - Grupper gjentakende utgifter på flere felleskontoer (f.eks. **FELLES BOLIG** og **FELLES BK**) fordelt på flere personer (f.eks. BE, KL og AME).
+  - Støtter fire fordelingsregler: **Likedeling** (på utvalgte eller alle personer), **Eierandel** (normaliserte vekter, f.eks. 4 / 2 / 3), **Prosent (%)** (f.eks. 30/30/40 eller 25/25/50) og **Faste beløp** (inkl. negative avregninger som skattefordel `-436 / +436`).
+  - Rediger navn, totalbeløp eller faste personbeløp direkte i tabellen, med gruppeseksjoner, delsummer per konto og samlet **Sum felles**-oversikt.
+- **Redigerbart personlig budsjett for flere personer (Budsjett)**:
+  - Opprett personlige budsjetter per person (samt samlet oversikt) og koble inn relevant andel fra **Shared accounts** med ett klikk (med utvidbar liste over utgiftspostene bak andelen).
+  - Månedlige inntekter og personlige utgifter med kategorier (bolig, mat, transport, abonnementer, strøm & forsikring osv.).
   - Støtte for både **faste (gjentakende)** og **engangs** poster, med mulighet til å hoppe over eller overstyre en fast post kun for valgt måned.
   - **Direkte redigering rett i tabellen** – klikk på navn, kategori, type eller beløp og endre uten modaler. Hurtiginnlegging nederst i hver tabell.
   - Sletting med **Angre**-varsel (toast).
-  - Månedsoversikt med inntekter, utgifter, gjenstår, sparerate %, stolpeoversikt per kategori (SVG) og 6-måneders trenddiagram (SVG).
+  - Månedsoversikt med inntekter, utgifter (felles + egne), gjenstår, sparerate %, stolpeoversikt per kategori (SVG) og 6-måneders trenddiagram (SVG).
   - **CSV-import av banktransaksjoner** med automatisk tegnsett-deteksjon (UTF-8 / Windows-1252), skilletegn (`;`, `,`, tab), kolonnevalg, nøkkelord-basert autokategorisering og duplikatvarsling.
 - **Lånekalkulator (Lån)**:
   - Støtte for både **annuitetslån** og **serielån** med terminhyppighet (månedlig, kvartalsvis, halvårlig, årlig), termingebyr og startmåned.
