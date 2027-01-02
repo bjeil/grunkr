@@ -40,7 +40,8 @@ export async function getDisplayName(): Promise<string> {
 
 export function onAuthChange(callback: (userId: string | null) => void): () => void {
   if (!isCloudEnabled || !supabase) return () => {};
-  const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+  const { data } = supabase.auth.onAuthStateChange((event, session) => {
+    if (event === 'INITIAL_SESSION') return;
     callback(session?.user?.id ?? null);
   });
   return () => data.subscription.unsubscribe();

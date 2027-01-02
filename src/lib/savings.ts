@@ -1,63 +1,114 @@
-import type { SavingsGoal } from './types';
-import { currentMonth, shiftMonth } from './format';
-
-export interface SavingsGoalProgress {
-  remaining: number;
-  percentage: number;
-  isComplete: boolean;
-  monthsToTarget: number | null;
-  projectedMonth: string | null;
+export interface SavingsCalcParams {
+  initialAmount: number;
+  monthlyContribution: number;
+  annualReturnRate: number;
+  years: number;
+  inflationRate: number;
+  extraMonthly?: number;
+  returnDelta?: number;
 }
 
-export function computeGoalProgress(
-  goal: SavingsGoal,
-  nowMonth: string = currentMonth()
-): SavingsGoalProgress {
-  const target = Math.max(0, goal.targetAmount);
-  const current = Math.max(0, goal.currentAmount);
-  const remaining = Math.max(0, target - current);
-  const percentage = target > 0 ? Math.min(100, (current / target) * 100) : 0;
-  const isComplete = remaining <= 0 && target > 0;
+export interface SavingsYearlyRow {
+  year: number;
+  yearContributed: number;
+  yearReturn: number;
+  totalContributed: number;
+  totalReturn: number;
+  balance: number;
+  realBalance: number;
+}
 
-  let monthsToTarget: number | null = null;
-  let projectedMonth: string | null = null;
+export interface SavingsCalcResult {
+  finalBalance: number;
+  totalContributed: number;
+  totalReturn: number;
+  returnSharePercent: number;
+  realFinalBalance: number;
+  monthlyFourPercentWithdrawal: number;
+  yearlyRows: SavingsYearlyRow[];
+}
 
-  if (isComplete) {
-    monthsToTarget = 0;
-    projectedMonth = nowMonth;
-  } else if (goal.monthlyContribution > 0) {
-    monthsToTarget = Math.ceil(remaining / goal.monthlyContribution);
-    projectedMonth = shiftMonth(nowMonth, monthsToTarget);
+export interface SavingsScenarioComparison {
+  baseline: SavingsCalcResult;
+  scenario: SavingsCalcResult;
+  extraFinalBalance: number;
+  extraReturn: number;
+  extraContributed: number;
+}
+
+export function calculateSavings(params: SavingsCalcParams): SavingsCalcResult {
+  const initialAmount = Math.max(0, Number.isFinite(params.initialAmount) ? params.initialAmount : 0);
+  const monthly = Math.max(0, Number.isFinite(params.monthlyContribution) ? params.monthlyContribution : 0) +
+    Math.max(0, Number.isFinite(params.extraMonthly ?? 0) ? (params.extraMonthly ?? 0) : 0);
+  const effectiveAnnualRate = Math.max(
+    -50,
+    (Number.isFinite(params.annualReturnRate) ? params.annualReturnRate : 0) +
+      (Number.isFinite(params.returnDelta ?? 0) ? (params.returnDelta ?? 0) : 0)
+  );
+  const years = Math.max(1, Math.min(60, Math.round(Number.isFinite(params.years) ? params.years : 1)));
+  const inflationRate = Math.max(0, Number.isFinite(params.inflationRate) ? params.inflationRate : 0);
+
+  const monthlyRate = effectiveAnnualRate / 100 / 12;
+  let balance = initialAmount;
+  let totalContributed = initialAmount;
+  let totalReturn = 0;
+
+  const yearlyRows: SavingsYearlyRow[] = [];
+
+  for (let y = 1; y <= years; y++) {
+    let yearContributed = 0;
+    let yearReturn = 0;
+
+    for (let m = 0; m < 12; m++) {
+      const interest = balance * monthlyRate;
+      balance += interest + monthly;
+      yearReturn += interest;
+      yearContributed += monthly;
+    }
+
+    totalContributed += yearContributed;
+    totalReturn += yearReturn;
+    const realBalance = balance / Math.pow(1 + inflationRate / 100, y);
+
+    yearlyRows.push({
+      year: y,
+      yearContributed,
+      yearReturn,
+      totalContributed,
+      totalReturn,
+      balance,
+      realBalance
+    });
   }
 
+  const finalBalance = balance;
+  const realFinalBalance = yearlyRows[yearlyRows.length - 1]?.realBalance ?? finalBalance;
+  const returnSharePercent = finalBalance > 0 ? Math.max(0, (totalReturn / finalBalance) * 100) : 0;
+  const monthlyFourPercentWithdrawal = (finalBalance * 0.04) / 12;
+
   return {
-    remaining,
-    percentage,
-    isComplete,
-    monthsToTarget,
-    projectedMonth
+    finalBalance,
+    totalContributed,
+    totalReturn,
+    returnSharePercent,
+    realFinalBalance,
+    monthlyFourPercentWithdrawal,
+    yearlyRows
   };
 }
 
-export interface SavingsSummary {
-  totalSaved: number;
-  totalTarget: number;
-  totalMonthly: number;
-  overallPercentage: number;
-  completedCount: number;
-}
-
-export function computeSavingsSummary(goals: SavingsGoal[]): SavingsSummary {
-  const active = goals.filter((g) => !g.deleted);
-  const totalSaved = active.reduce((s, g) => s + Math.max(0, g.currentAmount), 0);
-  const totalTarget = active.reduce((s, g) => s + Math.max(0, g.targetAmount), 0);
-  const totalMonthly = active.reduce((s, g) => s + Math.max(0, g.monthlyContribution), 0);
-  const completedCount = active.filter((g) => g.currentAmount >= g.targetAmount && g.targetAmount > 0).length;
+export function compareSavingsScenario(params: SavingsCalcParams): SavingsScenarioComparison {
+  const baseline = calculateSavings({
+    ...params,
+    extraMonthly: 0,
+    returnDelta: 0
+  });
+  const scenario = calculateSavings(params);
   return {
-    totalSaved,
-    totalTarget,
-    totalMonthly,
-    overallPercentage: totalTarget > 0 ? Math.min(100, (totalSaved / totalTarget) * 100) : 0,
-    completedCount
+    baseline,
+    scenario,
+    extraFinalBalance: scenario.finalBalance - baseline.finalBalance,
+    extraReturn: scenario.totalReturn - baseline.totalReturn,
+    extraContributed: scenario.totalContributed - baseline.totalContributed
   };
 }

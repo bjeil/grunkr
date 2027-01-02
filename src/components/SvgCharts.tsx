@@ -1,6 +1,6 @@
 import type { CategoryTotal, TrendPoint } from '../lib/budget';
 import type { YearlyScheduleRow } from '../lib/loan';
-import type { NetWorthSnapshot } from '../lib/types';
+import type { SavingsYearlyRow } from '../lib/savings';
 import { formatMonthShort, formatNok, formatNokCompact } from '../lib/format';
 
 export function CategoryBarChart({
@@ -102,34 +102,13 @@ export function MonthlyTrendChart({ data }: { data: TrendPoint[] }) {
           const expH = Math.max(0, pad.top + plotH - y(d.expense));
           return (
             <g key={d.month}>
-              <rect
-                x={cx - barW - 2}
-                y={y(d.income)}
-                width={barW}
-                height={incH}
-                rx="4"
-                fill="var(--income)"
-              >
+              <rect x={cx - barW - 2} y={y(d.income)} width={barW} height={incH} rx="4" fill="var(--income)">
                 <title>{`${formatMonthShort(d.month)} – Inntekt: ${formatNok(d.income)}`}</title>
               </rect>
-              <rect
-                x={cx + 2}
-                y={y(d.expense)}
-                width={barW}
-                height={expH}
-                rx="4"
-                fill="var(--expense)"
-              >
+              <rect x={cx + 2} y={y(d.expense)} width={barW} height={expH} rx="4" fill="var(--expense)">
                 <title>{`${formatMonthShort(d.month)} – Utgift: ${formatNok(d.expense)}`}</title>
               </rect>
-              <text
-                x={cx}
-                y={height - 8}
-                textAnchor="middle"
-                fontSize="10.5"
-                fill="var(--ink-muted)"
-                fontWeight="600"
-              >
+              <text x={cx} y={height - 8} textAnchor="middle" fontSize="10.5" fill="var(--ink-muted)" fontWeight="600">
                 {formatMonthShort(d.month).split(' ')[0]}
               </text>
             </g>
@@ -170,23 +149,15 @@ export function LoanBreakdownChart({
   const plotH = height - pad.top - pad.bottom;
 
   const years = Math.max(scenarioRows.length, baselineRows.length, 1);
-  const maxAnnualPay = Math.max(
-    ...scenarioRows.map((r) => r.principalPaid + r.interestPaid + r.fee),
-    1
-  ) * 1.12;
-  const maxBalance = Math.max(
-    scenarioRows[0]?.openingBalance ?? 0,
-    baselineRows[0]?.openingBalance ?? 0,
-    1
-  );
+  const maxAnnualPay = Math.max(...scenarioRows.map((r) => r.principalPaid + r.interestPaid + r.fee), 1) * 1.12;
+  const maxBalance = Math.max(scenarioRows[0]?.openingBalance ?? 0, baselineRows[0]?.openingBalance ?? 0, 1);
 
   const step = plotW / years;
   const barW = Math.min(28, Math.max(4, step * 0.62));
   const yBal = (v: number) => pad.top + plotH - (v / maxBalance) * plotH;
 
   const balancePath = (rows: YearlyScheduleRow[]) => {
-    const startX = pad.left;
-    const pts = [`M ${startX} ${yBal(rows[0].openingBalance)}`];
+    const pts = [`M ${pad.left} ${yBal(rows[0].openingBalance)}`];
     rows.forEach((r, i) => {
       pts.push(`L ${pad.left + step * i + step / 2} ${yBal(r.closingBalance)}`);
     });
@@ -208,14 +179,7 @@ export function LoanBreakdownChart({
           const py = pad.top + plotH - t * plotH;
           return (
             <g key={t}>
-              <line
-                x1={pad.left}
-                x2={width - pad.right}
-                y1={py}
-                y2={py}
-                stroke="var(--border)"
-                strokeDasharray={t === 0 ? undefined : '3 3'}
-              />
+              <line x1={pad.left} x2={width - pad.right} y1={py} y2={py} stroke="var(--border)" strokeDasharray={t === 0 ? undefined : '3 3'} />
               <text x={pad.left - 8} y={py + 4} textAnchor="end" fontSize="10" fill="var(--ink-soft)" fontFamily="var(--font-mono)">
                 {formatNokCompact(maxAnnualPay * t)}
               </text>
@@ -251,24 +215,10 @@ export function LoanBreakdownChart({
         })}
 
         {showComparison && baselineRows.length > 0 && (
-          <path
-            d={balancePath(baselineRows)}
-            fill="none"
-            stroke="var(--savings)"
-            strokeWidth="2"
-            strokeDasharray="5 4"
-            opacity="0.9"
-          />
+          <path d={balancePath(baselineRows)} fill="none" stroke="var(--savings)" strokeWidth="2" strokeDasharray="5 4" opacity="0.9" />
         )}
 
-        <path
-          d={balancePath(scenarioRows)}
-          fill="none"
-          stroke="var(--ink)"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        <path d={balancePath(scenarioRows)} fill="none" stroke="var(--ink)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
 
       <div className="chart-legend">
@@ -295,30 +245,40 @@ export function LoanBreakdownChart({
   );
 }
 
-export function NetWorthHistoryChart({ snapshots }: { snapshots: NetWorthSnapshot[] }) {
-  if (snapshots.length === 0) {
-    return <p className="card-meta">Lagre minst ett månedspunkt for å følge nettoformuen over tid.</p>;
+export function SavingsGrowthChart({
+  scenarioRows,
+  baselineRows,
+  showComparison
+}: {
+  scenarioRows: SavingsYearlyRow[];
+  baselineRows: SavingsYearlyRow[];
+  showComparison: boolean;
+}) {
+  if (scenarioRows.length === 0) {
+    return <p className="card-meta">Fyll inn sparebeløp og horisont for å se utviklingen.</p>;
   }
 
-  const width = 580;
-  const height = 220;
-  const pad = { top: 20, right: 16, bottom: 30, left: 60 };
+  const width = 640;
+  const height = 250;
+  const pad = { top: 20, right: 16, bottom: 32, left: 60 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
-  const vals = snapshots.flatMap((s) => [s.netWorth, s.totalAssets]);
-  const minRaw = Math.min(...snapshots.map((s) => s.netWorth), 0);
-  const maxRaw = Math.max(...vals, 1000);
-  const span = Math.max(maxRaw - minRaw, 1000);
-  const yMin = minRaw < 0 ? minRaw - span * 0.08 : 0;
-  const yMax = maxRaw + span * 0.08;
+  const maxVal = Math.max(
+    ...scenarioRows.map((r) => r.balance),
+    ...(showComparison ? baselineRows.map((r) => r.balance) : []),
+    1000
+  ) * 1.08;
 
-  const x = (i: number) =>
-    snapshots.length === 1 ? pad.left + plotW / 2 : pad.left + (i / (snapshots.length - 1)) * plotW;
-  const y = (v: number) => pad.top + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+  const years = scenarioRows.length;
+  const step = plotW / years;
+  const barW = Math.min(28, Math.max(4, step * 0.65));
+  const y = (v: number) => pad.top + plotH - (Math.max(0, v) / maxVal) * plotH;
+  const labelEvery = Math.max(1, Math.ceil(years / 8));
 
-  const netLine = snapshots.map((s, i) => `${i === 0 ? 'M' : 'L'} ${x(i)} ${y(s.netWorth)}`).join(' ');
-  const assetLine = snapshots.map((s, i) => `${i === 0 ? 'M' : 'L'} ${x(i)} ${y(s.totalAssets)}`).join(' ');
+  const baselineLine = baselineRows
+    .map((r, i) => `${i === 0 ? 'M' : 'L'} ${pad.left + step * i + step / 2} ${y(r.balance)}`)
+    .join(' ');
 
   return (
     <div className="chart-wrap">
@@ -326,22 +286,15 @@ export function NetWorthHistoryChart({ snapshots }: { snapshots: NetWorthSnapsho
         viewBox={`0 0 ${width} ${height}`}
         width="100%"
         role="img"
-        aria-label="Utvikling i nettoformue og eiendeler"
+        aria-label="Årlig utvikling i innskudd og avkastning"
         style={{ display: 'block', overflow: 'visible' }}
       >
         {[0, 0.5, 1].map((t) => {
-          const val = yMin + (yMax - yMin) * t;
+          const val = maxVal * t;
           const py = y(val);
           return (
             <g key={t}>
-              <line
-                x1={pad.left}
-                x2={width - pad.right}
-                y1={py}
-                y2={py}
-                stroke="var(--border)"
-                strokeDasharray={t === 0 ? undefined : '3 3'}
-              />
+              <line x1={pad.left} x2={width - pad.right} y1={py} y2={py} stroke="var(--border)" strokeDasharray={t === 0 ? undefined : '3 3'} />
               <text x={pad.left - 8} y={py + 4} textAnchor="end" fontSize="10" fill="var(--ink-soft)" fontFamily="var(--font-mono)">
                 {formatNokCompact(val)}
               </text>
@@ -349,34 +302,50 @@ export function NetWorthHistoryChart({ snapshots }: { snapshots: NetWorthSnapsho
           );
         })}
 
-        {snapshots.length > 1 && (
-          <>
-            <path d={assetLine} fill="none" stroke="var(--info)" strokeWidth="1.8" strokeDasharray="4 4" opacity="0.7" />
-            <path d={netLine} fill="none" stroke="var(--accent)" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
-          </>
-        )}
+        {scenarioRows.map((r, i) => {
+          const cx = pad.left + step * i + step / 2;
+          const x = cx - barW / 2;
+          const contribH = Math.max(0, (r.totalContributed / maxVal) * plotH);
+          const returnH = Math.max(0, (Math.max(0, r.totalReturn) / maxVal) * plotH);
+          const contribY = pad.top + plotH - contribH;
+          const returnY = contribY - returnH;
+          return (
+            <g key={r.year}>
+              <rect x={x} y={contribY} width={barW} height={contribH} fill="var(--info)" rx="2">
+                <title>{`År ${r.year} – Innskutt: ${formatNok(r.totalContributed)}`}</title>
+              </rect>
+              <rect x={x} y={returnY} width={barW} height={returnH} fill="var(--income)" rx="2">
+                <title>{`År ${r.year} – Avkastning: ${formatNok(r.totalReturn)} · Totalt: ${formatNok(r.balance)}`}</title>
+              </rect>
+              {(i === 0 || i === years - 1 || (i + 1) % labelEvery === 0) && (
+                <text x={cx} y={height - 10} textAnchor="middle" fontSize="10" fill="var(--ink-muted)">
+                  {r.year} år
+                </text>
+              )}
+            </g>
+          );
+        })}
 
-        {snapshots.map((s, i) => (
-          <g key={s.id}>
-            <circle cx={x(i)} cy={y(s.netWorth)} r="4.5" fill="var(--accent)" stroke="var(--surface)" strokeWidth="2">
-              <title>{`${formatMonthShort(s.month)} – Nettoformue: ${formatNok(s.netWorth)}`}</title>
-            </circle>
-            <text x={x(i)} y={height - 10} textAnchor="middle" fontSize="10" fill="var(--ink-muted)">
-              {formatMonthShort(s.month)}
-            </text>
-          </g>
-        ))}
+        {showComparison && baselineRows.length > 1 && (
+          <path d={baselineLine} fill="none" stroke="var(--savings)" strokeWidth="2.2" strokeDasharray="5 4" />
+        )}
       </svg>
 
       <div className="chart-legend">
         <span className="legend-item">
-          <span className="legend-swatch" style={{ background: 'var(--accent)' }} />
-          Nettoformue
+          <span className="legend-swatch" style={{ background: 'var(--info)' }} />
+          Eget innskudd
         </span>
         <span className="legend-item">
-          <span className="legend-swatch" style={{ background: 'var(--info)' }} />
-          Eiendeler
+          <span className="legend-swatch" style={{ background: 'var(--income)' }} />
+          Avkastning (rentes rente)
         </span>
+        {showComparison && (
+          <span className="legend-item">
+            <span className="legend-line" />
+            Uten «hva hvis»-scenario
+          </span>
+        )}
       </div>
     </div>
   );

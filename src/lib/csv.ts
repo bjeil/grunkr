@@ -376,14 +376,15 @@ export function parseAndValidateBackup(jsonText: string): GrunkrBackup {
   if (!parsed || typeof parsed !== 'object' || parsed.app !== 'grunkr') {
     throw new Error('Filen ser ikke ut som en gyldig Grunkr-sikkerhetskopi.');
   }
-  if (
-    !Array.isArray(parsed.categories) ||
-    !Array.isArray(parsed.budgetItems) ||
-    !Array.isArray(parsed.loans) ||
-    !Array.isArray(parsed.savingsGoals) ||
-    !Array.isArray(parsed.netWorthItems) ||
-    !Array.isArray(parsed.netWorthSnapshots)
-  ) {
+  if (Array.isArray(parsed.planVersions)) {
+    return {
+      version: 3,
+      app: 'grunkr',
+      exportedAt: parsed.exportedAt ?? new Date().toISOString(),
+      planVersions: parsed.planVersions
+    };
+  }
+  if (!Array.isArray(parsed.categories) || !Array.isArray(parsed.budgetItems)) {
     throw new Error('Sikkerhetskopien mangler påkrevde seksjoner.');
   }
   return {

@@ -1,14 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  ChevronRight,
-  Download,
-  Plus,
-  RotateCcw,
-  Save,
-  Trash2,
-  Wallet
-} from 'lucide-react';
-import type { Category, Loan, LoanType, PaymentsPerYear, BudgetItem } from '../lib/types';
+import { ChevronRight, Download, RotateCcw } from 'lucide-react';
+import type { LoanType, PaymentsPerYear } from '../lib/types';
 import { compareAnnuityVsSerial, compareLoanScenario } from '../lib/loan';
 import {
   currentMonth,
@@ -18,22 +10,12 @@ import {
   formatPercent,
   parseNorwegianNumber
 } from '../lib/format';
-import { createId } from '../lib/ids';
 import { exportLoanScheduleToCsv, triggerFileDownload } from '../lib/csv';
 import { LoanBreakdownChart } from '../components/SvgCharts';
 
-interface LoanViewProps {
-  userId: string;
-  defaultPersonId: string | null;
-  loans: Loan[];
-  categories: Category[];
-  onSaveLoan: (loan: Loan) => Promise<void>;
-  onDeleteLoan: (loan: Loan) => Promise<void>;
-  onAddBudgetExpense: (item: BudgetItem) => Promise<void>;
-}
+const STORAGE_KEY = 'grunkr_loan_calc';
 
 interface LoanFormState {
-  name: string;
   loanType: LoanType;
   principal: number;
   annualRate: number;
@@ -48,9 +30,8 @@ interface LoanFormState {
 }
 
 const DEFAULT_LOAN: LoanFormState = {
-  name: 'Boliglån',
   loanType: 'annuity',
-  principal: 3000000,
+  principal: 3_000_000,
   annualRate: 5.25,
   termYears: 25,
   paymentsPerYear: 12,
@@ -62,13 +43,29 @@ const DEFAULT_LOAN: LoanFormState = {
   rateDelta: 0
 };
 
+const PRESETS: Array<{ label: string; values: Partial<LoanFormState> }> = [
+  { label: 'Boliglån', values: { loanType: 'annuity', principal: 3_500_000, annualRate: 5.35, termYears: 25, termFee: 50 } },
+  { label: 'Billån', values: { loanType: 'annuity', principal: 350_000, annualRate: 6.9, termYears: 7, termFee: 65 } },
+  { label: 'Studielån', values: { loanType: 'serial', principal: 280_000, annualRate: 4.85, termYears: 15, termFee: 0 } }
+];
+
+function loadInitialLoan(): LoanFormState {
+  if (typeof window === 'undefined') return DEFAULT_LOAN;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_LOAN;
+    return { ...DEFAULT_LOAN, ...(JSON.parse(raw) as Partial<LoanFormState>) };
+  } catch {
+    return DEFAULT_LOAN;
+  }
+}
+
 function NumericInput({
   id,
   label,
   value,
   onChange,
   hint,
-  step = 'any',
   min
 }: {
   id: string;
@@ -76,7 +73,6 @@ function NumericInput({
   value: number;
   onChange: (next: number) => void;
   hint?: string;
-  step?: string;
   min?: number;
 }) {
   const [text, setText] = useState(String(value));
@@ -95,7 +91,6 @@ function NumericInput({
         id={id}
         type="text"
         inputMode="decimal"
-        data-step={step}
         className="input text-mono"
         value={text}
         onChange={(e) => {
@@ -121,42 +116,17 @@ function NumericInput({
   );
 }
 
-export function LoanView({
-  userId,
-  defaultPersonId,
-  loans,
-  categories,
-  onSaveLoan,
-  onDeleteLoan,
-  onAddBudgetExpense
-}: LoanViewProps) {
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [form, setForm] = useState<LoanFormState>(DEFAULT_LOAN);
+export function LoanView() {
+  const [form, setForm] = useState<LoanFormState>(() => loadInitialLoan());
   const [scheduleMode, setScheduleMode] = useState<'yearly' | 'term'>('yearly');
 
-  const selectLoan = (loan: Loan) => {
-    setActiveId(loan.id);
-    setForm({
-      name: loan.name,
-      loanType: loan.loanType,
-      principal: loan.principal,
-      annualRate: loan.annualRate,
-      termYears: loan.termYears,
-      paymentsPerYear: loan.paymentsPerYear,
-      termFee: loan.termFee,
-      startMonth: loan.startMonth,
-      extraPayment: loan.extraPayment,
-      lumpSumAmount: loan.lumpSumAmount,
-      lumpSumTerm: loan.lumpSumTerm,
-      rateDelta: loan.rateDelta
-    });
-  };
-
   useEffect(() => {
-    if (activeId && !loans.some((l) => l.id === activeId)) {
-      setActiveId(null);
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(form));
+    } catch {
+      // Ignore storage errors
     }
-  }, [activeId, loans]);
+  }, [form]);
 
   const comparison = useMemo(() => compareLoanScenario(form), [form]);
   const typeComparison = useMemo(
@@ -167,119 +137,38 @@ export function LoanView({
   const hasScenario = form.extraPayment > 0 || form.lumpSumAmount > 0 || Math.abs(form.rateDelta) > 0.0001;
   const { scenario, baseline } = comparison;
 
-  const handleSave = async (asNew: boolean) => {
-    const now = new Date().toISOString();
-    const id = asNew || !activeId ? createId() : activeId;
-    const saved: Loan = {
-      id,
-      userId,
-      name: form.name.trim() || 'Lån',
-      loanType: form.loanType,
-      principal: Math.max(1, form.principal),
-      annualRate: Math.max(0, form.annualRate),
-      termYears: Math.max(0.25, form.termYears),
-      paymentsPerYear: form.paymentsPerYear,
-      termFee: Math.max(0, form.termFee),
-      startMonth: form.startMonth,
-      extraPayment: Math.max(0, form.extraPayment),
-      lumpSumAmount: Math.max(0, form.lumpSumAmount),
-      lumpSumTerm: Math.max(1, Math.round(form.lumpSumTerm)),
-      rateDelta: form.rateDelta,
-      updatedAt: now,
-      deleted: false,
-      dirty: 1
-    };
-    await onSaveLoan(saved);
-    setActiveId(id);
-  };
-
-  const handleAddToBudget = async () => {
-    const monthlyAmount = (scenario.firstPayment * form.paymentsPerYear) / 12;
-    const boligCat =
-      categories.find((c) => !c.deleted && c.kind === 'expense' && c.name.toLowerCase().includes('bolig'))?.id ??
-      categories.find((c) => !c.deleted && c.kind === 'expense')?.id ??
-      null;
-
-    await onAddBudgetExpense({
-      id: createId(),
-      userId,
-      kind: 'expense',
-      name: form.name.trim() || 'Lån',
-      categoryId: boligCat,
-      personId: defaultPersonId,
-      amount: Math.round(monthlyAmount),
-      recurrence: 'recurring',
-      month: form.startMonth || currentMonth(),
-      endMonth: null,
-      monthOverrides: {},
-      note: `${form.loanType === 'annuity' ? 'Annuitetslån' : 'Serielån'} – ${formatPercent(scenario.effectiveNominalRate, 2)}`,
-      updatedAt: new Date().toISOString(),
-      deleted: false,
-      dirty: 1
-    });
-  };
-
   return (
     <>
       <div className="page-head">
         <div>
           <h1 className="page-title">Lånekalkulator</h1>
-          <p className="page-subtitle">Beregn terminer, renter og total kostnad for annuitets- og serielån med «hva hvis»-scenarioer.</p>
+          <p className="page-subtitle">Frittstående kalkulator for å teste annuitetslån, serielån og «hva hvis»-scenarioer.</p>
         </div>
         <div className="page-actions">
-          <button type="button" className="btn" onClick={() => void handleAddToBudget()}>
-            <Wallet size={16} aria-hidden="true" />
-            Legg til i budsjett
-          </button>
-          <button type="button" className="btn btn-primary" onClick={() => void handleSave(false)}>
-            <Save size={16} aria-hidden="true" />
-            {activeId ? 'Lagre endringer' : 'Lagre lån'}
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setForm(DEFAULT_LOAN)}
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+            Tilbakestill
           </button>
         </div>
       </div>
 
-      {/* Saved Loans Pills */}
-      {loans.length > 0 && (
-        <div className="pill-strip" role="group" aria-label="Lagrede lån">
-          {loans.map((loan) => (
-            <button
-              key={loan.id}
-              type="button"
-              className="loan-pill"
-              aria-pressed={activeId === loan.id}
-              onClick={() => selectLoan(loan)}
-            >
-              {loan.name}
-            </button>
-          ))}
+      <div className="pill-strip" role="group" aria-label="Hurtigvalg for lån">
+        {PRESETS.map((preset) => (
           <button
+            key={preset.label}
             type="button"
-            className="btn btn-sm"
-            onClick={() => {
-              setActiveId(null);
-              setForm({ ...DEFAULT_LOAN, name: 'Nytt lån' });
-            }}
+            className="loan-pill"
+            onClick={() => setForm((prev) => ({ ...prev, ...preset.values }))}
           >
-            <Plus size={14} aria-hidden="true" />
-            Nytt lån
+            {preset.label}
           </button>
-          {activeId && (
-            <button
-              type="button"
-              className="btn btn-danger btn-sm"
-              onClick={() => {
-                const target = loans.find((l) => l.id === activeId);
-                if (target) void onDeleteLoan(target);
-              }}
-            >
-              <Trash2 size={14} aria-hidden="true" />
-              Slett lagret lån
-            </button>
-          )}
-        </div>
-      )}
+        ))}
+      </div>
 
-      {/* Main inputs + KPI summary */}
       <div className="grid-sidebar">
         <section className="card" aria-label="Lånedetaljer">
           <div className="card-head">
@@ -303,19 +192,9 @@ export function LoanView({
           </div>
 
           <div className="form-grid">
-            <div className="field">
-              <label className="field-label" htmlFor="loan-name">Navn på lån</label>
-              <input
-                id="loan-name"
-                type="text"
-                className="input"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-              />
-            </div>
             <NumericInput
               id="loan-principal"
-              label="Lånebeløp (hovedstol kr)"
+              label="Lånebeløp (kr)"
               value={form.principal}
               min={0}
               onChange={(v) => setForm({ ...form, principal: v })}
@@ -365,13 +244,6 @@ export function LoanView({
                 onChange={(e) => setForm({ ...form, startMonth: e.target.value || currentMonth() })}
               />
             </div>
-            {activeId && (
-              <div className="field" style={{ justifyContent: 'flex-end' }}>
-                <button type="button" className="btn" onClick={() => void handleSave(true)}>
-                  Lagre som kopi
-                </button>
-              </div>
-            )}
           </div>
         </section>
 
@@ -514,18 +386,14 @@ export function LoanView({
               <div className="scenario-stat-label">
                 {comparison.totalSaved >= 0 ? 'Spart totalt (rente + gebyr)' : 'Økt totalkostnad'}
               </div>
-              <div className="scenario-stat-value">
-                {formatNok(Math.abs(comparison.totalSaved))}
-              </div>
+              <div className="scenario-stat-value">{formatNok(Math.abs(comparison.totalSaved))}</div>
             </div>
             <div>
               <div className="scenario-stat-label">
                 {comparison.monthsSaved >= 0 ? 'Tid spart' : 'Endring i tid'}
               </div>
               <div className="scenario-stat-value">
-                {comparison.monthsSaved > 0
-                  ? formatDurationMonths(comparison.monthsSaved)
-                  : 'Uendret'}
+                {comparison.monthsSaved > 0 ? formatDurationMonths(comparison.monthsSaved) : 'Uendret'}
               </div>
             </div>
             <div>
@@ -536,7 +404,6 @@ export function LoanView({
         )}
       </section>
 
-      {/* Chart */}
       <section className="card">
         <div className="card-head">
           <h2 className="card-title">Avdrag, renter og restgjeld</h2>
@@ -549,7 +416,6 @@ export function LoanView({
         />
       </section>
 
-      {/* Collapsible Amortization Table (native <details>) */}
       <details className="grunkr-details">
         <summary>
           <span className="summary-label">
@@ -581,7 +447,7 @@ export function LoanView({
               className="btn btn-sm"
               onClick={() =>
                 triggerFileDownload(
-                  `grunkr-nedbetalingsplan-${form.name.toLowerCase().replace(/\s+/g, '-') || 'lan'}.csv`,
+                  'grunkr-nedbetalingsplan.csv',
                   exportLoanScheduleToCsv(scenario.schedule),
                   'text/csv;charset=utf-8'
                 )
@@ -623,7 +489,7 @@ export function LoanView({
                     ))
                   : scenario.schedule.map((r) => (
                       <tr key={r.term}>
-                        <td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
                           <strong>#{r.term}</strong>{' '}
                           <span className="muted" style={{ fontSize: '0.8rem' }}>{formatMonthLabel(r.monthLabel)}</span>
                         </td>

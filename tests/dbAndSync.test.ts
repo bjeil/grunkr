@@ -1,26 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   GrunkrDB,
-  loadUserDataset,
-  migrateLocalDataToUser,
-  saveEntity,
-  seedDefaultCategoriesIfNeeded,
-  seedDefaultPeopleIfNeeded
+  createDraftFromVersion,
+  ensureInitialProductionVersion,
+  loadPlanVersions,
+  migrateLocalPlanVersionsToUser,
+  publishDraftToProduction,
+  savePlanVersion
 } from '../src/lib/db';
 import { SyncManager, type SyncClient } from '../src/lib/sync';
 import { createId } from '../src/lib/ids';
+import { applySampleToSnapshot } from '../src/lib/db';
 
 function createMockSupabase(initial: Record<string, any[]> = {}) {
   const store: Record<string, any[]> = {
-    people: [],
-    shared_accounts: [],
-    shared_expenses: [],
-    categories: [],
-    budget_items: [],
-    loans: [],
-    savings_goals: [],
-    net_worth_items: [],
-    net_worth_snapshots: [],
+    plan_versions: [],
     ...initial
   };
   const callOrder: string[] = [];
@@ -75,77 +69,87 @@ function createMockSupabase(initial: Record<string, any[]> = {}) {
   return { client, store, callOrder };
 }
 
-describe('Dexie v2 persistence and SyncManager', () => {
-  it('seeds defaults, migrates local data to user, and syncs in strict FK order with LWW', async () => {
-    const db = new GrunkrDB(`test-db-${createId()}`);
-    const cats = await seedDefaultCategoriesIfNeeded('local', db);
-    const people = await seedDefaultPeopleIfNeeded('local', db);
-    expect(cats.length).toBeGreaterThanOrEqual(8);
-    expect(people).toHaveLength(1);
+describe('Dexie v3 plan_versions & SyncManager', () => {
+  it('never creates duplicate initial production versions when called concurrently (StrictMode)', async () => {
+    const db = new GrunkrDB(`test-v3-concurrent-${createId()}`);
+    const [r1, r2] = await Promise.all([
+      ensureInitialProductionVersion('local', db),
+      ensureInitialProductionVersion('local', db)
+    ]);
+    const all = await loadPlanVersions('local', db);
+    expect(all).toHaveLength(1);
+    expect(r1).toHaveLength(1);
+    expect(r2).toHaveLength(1);
+    expect(all[0].status).toBe('production');
+    expect(all[0].versionNumber).toBe(1);
+    await db.delete();
+  });
 
-    const accId = createId();
-    await saveEntity(db.sharedAccounts, {
-      id: accId,
-      userId: 'local',
-      name: 'FELLES BOLIG',
-      description: '',
-      sortOrder: 0,
-      updatedAt: '2026-12-01T10:00:00.000Z',
-      deleted: false,
-      dirty: 1
-    });
+  it('creates drafts, publishes draft atomically, and archives previous production', async () => {
+    const db = new GrunkrDB(`test-v3-publish-${createId()}`);
+    const [v1] = await ensureInitialProductionVersion('local', db);
+    const enriched = await savePlanVersion(
+      { ...v1, snapshot: applySampleToSnapshot(v1.snapshot, 'local', '2027-01') },
+      db
+    );
 
-    const expId = createId();
-    await saveEntity(db.sharedExpenses, {
-      id: expId,
-      userId: 'local',
-      accountId: accId,
-      name: 'Villaforsikring',
-      groupLabel: 'Eierandel',
-      amount: 541,
-      splitType: 'ownership',
-      participantIds: [people[0].id],
-      splitShares: {},
-      note: '',
-      sortOrder: 0,
-      updatedAt: '2026-12-01T10:00:00.000Z',
-      deleted: false,
-      dirty: 1
-    });
+    const draft = await createDraftFromVersion('local', enriched, 'Utkast 2027', 'Testendringer', db);
+    expect(draft.status).toBe('draft');
+    expect(draft.versionNumber).toBe(2);
+    expect(draft.parentVersionId).toBe(v1.id);
 
-    const itemId = createId();
-    await saveEntity(db.budgetItems, {
-      id: itemId,
-      userId: 'local',
-      kind: 'expense',
-      name: 'Husleie',
-      categoryId: cats[0].id,
-      personId: people[0].id,
-      amount: 12000,
-      recurrence: 'recurring',
-      month: '2026-12',
-      endMonth: null,
-      monthOverrides: {},
-      note: '',
-      updatedAt: '2026-12-01T10:00:00.000Z',
-      deleted: false,
-      dirty: 1
-    });
+    const published = await publishDraftToProduction('local', draft.id, { name: 'Budsjett 2027' }, db);
+    expect(published?.status).toBe('production');
+    expect(published?.name).toBe('Budsjett 2027');
 
-    const migrated = await migrateLocalDataToUser('user-1', 'local', db);
-    expect(migrated).toBe(cats.length + people.length + 3);
+    const all = await loadPlanVersions('local', db);
+    expect(all).toHaveLength(2);
+    expect(all[0].id).toBe(draft.id);
+    expect(all[0].status).toBe('production');
+    expect(all[1].id).toBe(v1.id);
+    expect(all[1].status).toBe('archived');
+    expect(all[1].archivedAt).toBeTruthy();
 
-    const remoteNewerCatId = createId();
+    await db.delete();
+  });
+
+  it('migrates local versions to cloud user and syncs plan_versions with LWW', async () => {
+    const db = new GrunkrDB(`test-v3-sync-${createId()}`);
+    const [v1] = await ensureInitialProductionVersion('local', db);
+    await savePlanVersion(
+      {
+        ...v1,
+        snapshot: applySampleToSnapshot(v1.snapshot, 'local', '2027-01'),
+        updatedAt: '2027-01-01T10:00:00.000Z'
+      },
+      db
+    );
+
+    const migrated = await migrateLocalPlanVersionsToUser('user-1', 'local', db);
+    expect(migrated).toBe(1);
+
+    const remoteId = createId();
     const { client, store, callOrder } = createMockSupabase({
-      categories: [
+      plan_versions: [
         {
-          id: remoteNewerCatId,
+          id: remoteId,
           user_id: 'user-1',
+          version_number: 2,
           name: 'Fra sky',
-          kind: 'expense',
-          color: '#2563EB',
-          sort_order: 99,
-          updated_at: '2026-12-30T10:00:00.000Z',
+          description: 'Opprettet på annen enhet',
+          status: 'draft',
+          snapshot: {
+            people: [],
+            sharedAccounts: [],
+            sharedExpenses: [],
+            categories: [],
+            budgetItems: []
+          },
+          parent_version_id: null,
+          published_at: null,
+          archived_at: null,
+          created_at: '2027-01-02T09:00:00.000Z',
+          updated_at: '2027-01-02T10:00:00.000Z',
           deleted: false
         }
       ]
@@ -153,39 +157,14 @@ describe('Dexie v2 persistence and SyncManager', () => {
 
     const manager = new SyncManager(db, client, true);
     await manager.start('user-1');
-    await manager.syncNow();
     manager.stop();
 
-    // Strict FK order: people -> categories -> shared_accounts -> shared_expenses -> budget_items
-    expect(callOrder.indexOf('people')).toBeLessThan(callOrder.indexOf('budget_items'));
-    expect(callOrder.indexOf('categories')).toBeLessThan(callOrder.indexOf('budget_items'));
-    expect(callOrder.indexOf('shared_accounts')).toBeLessThan(callOrder.indexOf('shared_expenses'));
-
-    const data = await loadUserDataset('user-1', db);
-    expect(data.categories.some((c) => c.name === 'Fra sky')).toBe(true);
-    expect(store.shared_accounts.some((r) => r.id === accId)).toBe(true);
-    expect(store.shared_expenses.some((r) => r.id === expId)).toBe(true);
-    expect(store.budget_items.some((r) => r.id === itemId && r.person_id === people[0].id)).toBe(true);
+    expect(callOrder[0]).toBe('plan_versions');
+    const localVersions = await loadPlanVersions('user-1', db);
+    expect(localVersions.some((v) => v.name === 'Fra sky' && v.status === 'draft')).toBe(true);
+    expect(store.plan_versions.some((r) => r.id === v1.id)).toBe(true);
     expect(await manager.countPending('user-1')).toBe(0);
 
-    await db.delete();
-  });
-
-  it('never creates duplicate default categories or people when called concurrently (StrictMode)', async () => {
-    const db = new GrunkrDB(`test-db-concurrent-${createId()}`);
-    const [c1, c2, p1, p2] = await Promise.all([
-      seedDefaultCategoriesIfNeeded('local', db),
-      seedDefaultCategoriesIfNeeded('local', db),
-      seedDefaultPeopleIfNeeded('local', db),
-      seedDefaultPeopleIfNeeded('local', db)
-    ]);
-    const all = await loadUserDataset('local', db);
-    expect(all.categories).toHaveLength(10);
-    expect(c1).toHaveLength(10);
-    expect(c2).toHaveLength(10);
-    expect(all.people).toHaveLength(1);
-    expect(p1).toHaveLength(1);
-    expect(p2).toHaveLength(1);
     await db.delete();
   });
 });

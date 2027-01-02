@@ -40,6 +40,7 @@ interface SettingsViewProps {
   people: Person[];
   categories: Category[];
   budgetItems: BudgetItem[];
+  readOnly?: boolean;
   onChangeTheme: (pref: ColorSchemePreference) => void;
   onSaveCategory: (cat: Category) => Promise<void>;
   onDeleteCategory: (cat: Category) => Promise<void>;
@@ -64,6 +65,7 @@ export function SettingsView({
   people,
   categories,
   budgetItems,
+  readOnly = false,
   onChangeTheme,
   onSaveCategory,
   onDeleteCategory,
@@ -147,7 +149,7 @@ export function SettingsView({
       <div className="page-head">
         <div>
           <h1 className="page-title">Innstillinger</h1>
-          <p className="page-subtitle">Tilpass utseende, kategorier, sikkerhetskopi og valgfri Supabase-synkronisering.</p>
+          <p className="page-subtitle">Tilpass utseende, kategorier, sikkerhetskopi og Supabase-synkronisering.</p>
         </div>
       </div>
 
@@ -241,8 +243,8 @@ export function SettingsView({
           ) : (
             <form onSubmit={(e) => void handleLogin(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <p className="card-meta">
-                Valgfritt: Logg inn for å synkronisere budsjett, lån, sparemål og formue mot Supabase-skjemaet <code>grunkr</code>.
-                Du kan bruke full e-post eller kort brukernavn (<code>@grunkr.app</code>).
+                Logg inn for å synkronisere budsjetter, Felles kontoer og versjonshistorikk mot Supabase-skjemaet{' '}
+                <code>grunkr</code> (sandbox). Du kan bruke full e-post eller kort brukernavn (<code>@grunkr.app</code>).
               </p>
               {authError && <div className="callout-error">{authError}</div>}
               <div className="form-grid">
@@ -252,6 +254,7 @@ export function SettingsView({
                     type="text"
                     className="input"
                     autoComplete="username"
+                    placeholder="bjorn_og_kristin"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     required
@@ -281,75 +284,91 @@ export function SettingsView({
         {/* Category Manager */}
         <section className="card">
           <h2 className="card-title" style={{ marginBottom: 4 }}>Budsjettkategorier</h2>
-          <p className="card-meta" style={{ marginBottom: 14 }}>Klikk på et navn for å endre det, eller velg ny farge.</p>
+          <p className="card-meta" style={{ marginBottom: 14 }}>
+            {readOnly
+              ? 'Arkivert versjon — kategoriene er skrivebeskyttet.'
+              : 'Klikk på et navn for å endre det, eller velg ny farge.'}
+          </p>
 
-          <form
-            onSubmit={(e) => void handleAddCategory(e)}
-            style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}
-          >
-            <input
-              type="text"
-              className="input input-sm"
-              style={{ flex: '1 1 180px' }}
-              placeholder="Ny kategori"
-              aria-label="Navn på ny kategori"
-              value={newCatName}
-              onChange={(e) => setNewCatName(e.target.value)}
-            />
-            <select
-              className="select select-sm"
-              style={{ width: 120 }}
-              aria-label="Type for ny kategori"
-              value={newCatKind}
-              onChange={(e) => setNewCatKind(e.target.value as ItemKind)}
-            >
-              <option value="expense">Utgift</option>
-              <option value="income">Inntekt</option>
-            </select>
-            <input
-              type="color"
-              className="color-input-dot"
-              style={{ alignSelf: 'center', width: 32, height: 32 }}
-              aria-label="Farge for ny kategori"
-              value={newCatColor}
-              onChange={(e) => setNewCatColor(e.target.value)}
-            />
-            <button type="submit" className="btn btn-primary btn-sm" disabled={!newCatName.trim()}>
-              <Plus size={14} aria-hidden="true" />
-              Legg til
-            </button>
-          </form>
-
-          <div>
-            {categories.map((cat) => (
-              <div key={cat.id} className="cat-manager-row">
+          <div className={readOnly ? 'readonly-zone' : undefined}>
+            {!readOnly && (
+              <form
+                onSubmit={(e) => void handleAddCategory(e)}
+                style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}
+              >
+                <input
+                  type="text"
+                  className="input input-sm"
+                  style={{ flex: '1 1 180px' }}
+                  placeholder="Ny kategori"
+                  aria-label="Navn på ny kategori"
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                />
+                <select
+                  className="select select-sm"
+                  style={{ width: 120 }}
+                  aria-label="Type for ny kategori"
+                  value={newCatKind}
+                  onChange={(e) => setNewCatKind(e.target.value as ItemKind)}
+                >
+                  <option value="expense">Utgift</option>
+                  <option value="income">Inntekt</option>
+                </select>
                 <input
                   type="color"
                   className="color-input-dot"
-                  aria-label={`Farge for ${cat.name}`}
-                  value={cat.color}
-                  onChange={(e) => void onSaveCategory({ ...cat, color: e.target.value })}
+                  style={{ alignSelf: 'center', width: 32, height: 32 }}
+                  aria-label="Farge for ny kategori"
+                  value={newCatColor}
+                  onChange={(e) => setNewCatColor(e.target.value)}
                 />
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <InlineTextCell
-                    value={cat.name}
-                    ariaLabel={`Kategorinavn ${cat.name}`}
-                    onCommit={(next) => void onSaveCategory({ ...cat, name: next })}
-                  />
-                  <span className={`badge ${cat.kind === 'income' ? 'badge-income' : 'badge-neutral'}`}>
-                    {cat.kind === 'income' ? 'Inntekt' : 'Utgift'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="btn-icon danger"
-                  aria-label={`Slett kategori ${cat.name}`}
-                  onClick={() => void onDeleteCategory(cat)}
-                >
-                  <Trash2 size={15} aria-hidden="true" />
+                <button type="submit" className="btn btn-primary btn-sm" disabled={!newCatName.trim()}>
+                  <Plus size={14} aria-hidden="true" />
+                  Legg til
                 </button>
-              </div>
-            ))}
+              </form>
+            )}
+
+            <div>
+              {categories.map((cat) => (
+                <div key={cat.id} className="cat-manager-row">
+                  <input
+                    type="color"
+                    className="color-input-dot"
+                    disabled={readOnly}
+                    aria-label={`Farge for ${cat.name}`}
+                    value={cat.color}
+                    onChange={(e) => {
+                      if (!readOnly) void onSaveCategory({ ...cat, color: e.target.value });
+                    }}
+                  />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    <InlineTextCell
+                      value={cat.name}
+                      ariaLabel={`Kategorinavn ${cat.name}`}
+                      onCommit={(next) => {
+                        if (!readOnly) void onSaveCategory({ ...cat, name: next });
+                      }}
+                    />
+                    <span className={`badge ${cat.kind === 'income' ? 'badge-income' : 'badge-neutral'}`}>
+                      {cat.kind === 'income' ? 'Inntekt' : 'Utgift'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-icon danger"
+                    disabled={readOnly}
+                    aria-label={`Slett kategori ${cat.name}`}
+                    onClick={() => {
+                      if (!readOnly) void onDeleteCategory(cat);
+                    }}
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
 
@@ -450,7 +469,7 @@ export function SettingsView({
         }
       >
         <p>
-          Dette sletter alle lokale budsjettposter, lån, sparemål, nettoformue-poster og historiske månedspunkter for{' '}
+          Dette sletter alle lokale versjoner, budsjettposter og Felles kontoer for{' '}
           <strong>{displayName}</strong>. Ta gjerne en JSON-sikkerhetskopi først.
         </p>
       </ModalDialog>

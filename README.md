@@ -1,48 +1,49 @@
 # Grunkr
 
-Personlig økonomi-app (local-first PWA) med enkel, direkte redigerbar budsjettoversikt, full lånekalkulator, sparemål, CSV-import av banktransaksjoner og nettoformue-oversikt.
+Personlig økonomi-app (local-first PWA) med **Felles kontoer**, flerperson-budsjett, **versjonskontroll** (utkast, sammenligning/diff, publisering og arkiv), samt frittstående kalkulatorer for **Lån** og **Sparing**.
 
-Implementerer idéen **Økonomi** (Grunkr) fra [`bjeil/notes`](https://github.com/bjeil/notes/blob/main/docs/ideas/okonomi.md).
+Synkroniserer automatisk mot Supabase-skjemaet **`grunkr`** i **`sandbox`**-prosjektet (`afhwprvvkmsdqhlhppkj`) med innlogging.
+
+Implementerer og videreutvikler idéen **Økonomi** (Grunkr) fra [`bjeil/notes`](https://github.com/bjeil/notes/blob/main/docs/ideas/okonomi.md).
 
 ## Funksjoner
 
-- **Shared accounts (Felleskontoer)**:
+- **Innlogging & Supabase-synkronisering**:
+  - Starter med innloggingsskjerm (støtter full e-post som `bjorn_og_kristin@grunkr.app` eller kort brukernavn som `bjorn_og_kristin`).
+  - Støtter også **«Fortsett lokalt uten innlogging»** for ren offline/lokal bruk i nettleseren (IndexedDB).
+  - Synkroniserer versjonerte budsjett- og felleskonto-snapshots mot `grunkr.plan_versions` i Supabase med pull-før-push og server-side last-write-wins (LWW).
+  - Ved innlogging på en ny enhet trekkes eksisterende skyversjoner ned *før* eventuell første startversjon opprettes.
+- **Versjonskontroll (utkast → diff → produksjon)**:
+  - Opprett et eller flere **utkast** basert på gjeldende produksjonsversjon eller en arkivert versjon.
+  - Rediger både **Felles kontoer** og personlige **Budsjett** i utkastet uten å påvirke produksjon.
+  - **Sammenlign med produksjon (diff)**: se nøyaktig månedlig påvirkning per person, endrede/nye/fjernede personer, felleskontoer, fellesutgifter (med per-person Δ) og personlige budsjettposter.
+  - **Publiser til produksjon**: fremmer utkastet til ny produksjonsversjon og arkiverer forrige produksjon atomisk i historikken (skrivebeskyttet).
+- **Felles kontoer**:
   - Grupper gjentakende utgifter på flere felleskontoer (f.eks. **FELLES BOLIG** og **FELLES BK**) fordelt på flere personer (f.eks. BE, KL og AME).
-  - Støtter fire fordelingsregler: **Likedeling** (på utvalgte eller alle personer), **Eierandel** (normaliserte vekter, f.eks. 4 / 2 / 3), **Prosent (%)** (f.eks. 30/30/40 eller 25/25/50) og **Faste beløp** (inkl. negative avregninger som skattefordel `-436 / +436`).
-  - Rediger navn, totalbeløp eller faste personbeløp direkte i tabellen, med gruppeseksjoner, delsummer per konto og samlet **Sum felles**-oversikt.
+  - Fire fordelingsregler: **Likedeling** (alle eller utvalgte), **Eierandel** (normaliserte vekter, f.eks. 4 / 2 / 3), **Prosent (%)** og **Faste beløp** (inkl. negative avregninger som skattefordel `-436 / +436`).
+  - Gruppeseksjoner, delsummer per konto og samlet **Sum felles**-oversikt.
 - **Redigerbart personlig budsjett for flere personer (Budsjett)**:
-  - Opprett personlige budsjetter per person (samt samlet oversikt) og koble inn relevant andel fra **Shared accounts** med ett klikk (med utvidbar liste over utgiftspostene bak andelen).
-  - Månedlige inntekter og personlige utgifter med kategorier (bolig, mat, transport, abonnementer, strøm & forsikring osv.).
-  - Støtte for både **faste (gjentakende)** og **engangs** poster, med mulighet til å hoppe over eller overstyre en fast post kun for valgt måned.
-  - **Direkte redigering rett i tabellen** – klikk på navn, kategori, type eller beløp og endre uten modaler. Hurtiginnlegging nederst i hver tabell.
-  - Sletting med **Angre**-varsel (toast).
-  - Månedsoversikt med inntekter, utgifter (felles + egne), gjenstår, sparerate %, stolpeoversikt per kategori (SVG) og 6-måneders trenddiagram (SVG).
-  - **CSV-import av banktransaksjoner** med automatisk tegnsett-deteksjon (UTF-8 / Windows-1252), skilletegn (`;`, `,`, tab), kolonnevalg, nøkkelord-basert autokategorisering og duplikatvarsling.
-- **Lånekalkulator (Lån)**:
-  - Støtte for både **annuitetslån** og **serielån** med terminhyppighet (månedlig, kvartalsvis, halvårlig, årlig), termingebyr og startmåned.
-  - Beregner terminbeløp (første/siste/snitt for serielån), total rente, total kostnad, effektiv årsrente (IRR) og rask sammenligning mellom annuitet og serie.
-  - **«Hva hvis»-scenarioer**: ekstra innbetaling per termin, engangsavdrag ved valgt termin og renteendring (± prosentpoeng) – med direkte visning av spart rente og spart tid.
-  - Grafisk SVG-visning av årlige avdrag, renter/gebyr og restgjeld (inkl. sammenligningskurve).
-  - **Sammenleggbar nedbetalingsplan** (`<details>`) per år eller per termin med CSV-eksport.
-  - Lagre flere lån og legg terminbeløp direkte inn i budsjettet med ett trykk.
-- **Sparemål (Sparing)**:
-  - Følg fremdrift, gjenstående beløp, månedlig sparing og estimert ferdigmåned per mål, med hurtiginnskudd (`+500`, `+1 000`, `+5 000`).
-- **Nettoformue (Formue)**:
-  - Inline-redigerbar oversikt over eiendeler og gjeld, gjeldsgrad %, knapp for å hente lagrede lån, månedspunkter (snapshots) og historisk SVG-linjegraf.
+  - Personlige budsjetter per person (samt samlet oversikt) med avkrysningsbokser for hvilke felleskontoer som skal inngå i den enkeltes budsjett.
+  - Faste (gjentakende) og engangs poster, direkte redigering i tabellen, overstyring/hopping over enkeltmåneder, **Angre**-toast, CSV-import og SVG-diagrammer.
+- **Lån (frittstående kalkulator)**:
+  - Annuitets- og serielån med hurtigvalg (*Boliglån*, *Billån*, *Studielån*), terminhyppighet, gebyr, effektiv årsrente (IRR), «Hva hvis»-scenarioer, SVG-graf og sammenleggbar nedbetalingsplan med CSV-eksport.
+  - Lagres lokalt i nettleseren (`localStorage`) – helt frakoblet budsjettet og databasen.
+- **Sparing (frittstående kalkulator)**:
+  - Rentes-rente-kalkulator for sparing og investering med hurtigvalg (*Sparekonto*, *Indeksfond*, *Langsiktig*), startbeløp, månedlig sparing, forventet avkastning, inflasjonsjustert realverdi, 4%-regel uttak, «Hva hvis»-sammenligning, SVG-vekstgraf og årlig tabell.
+  - Lagres lokalt i nettleseren (`localStorage`).
 - **Innstillinger & sikkerhetskopi**:
-  - 3-valgs fargetema (**System / Lys / Mørk**) med `color-scheme` og FOUC-beskyttelse.
-  - Administrer budsjettkategorier (navn, type, farge).
-  - CSV-eksport av budsjett, samt full JSON sikkerhetskopi og import.
-  - Valgfri sky-synkronisering mot Supabase-skjemaet `grunkr` (pull-før-push LWW).
+  - 3-valgs fargetema (**System / Lys / Mørk**).
+  - Administrer budsjettkategorier, eksporter CSV, og eksporter/importer full JSON-sikkerhetskopi (støtter v3 med full versjonshistorikk samt eldre v1/v2-sikkerhetskopier).
+  - Synkroniseringsstatus, manuell **Synk nå**, **Logg ut** og migrering av lokale versjoner til skykonto.
 
 ## Teknisk stack
 
 - **React 18** + **TypeScript** + **Vite 6**
-- **Ren CSS** med CSS-variabler og `light-dark()` (ingen tung CSS-rammeverk-avhengighet)
+- **Ren CSS** med CSS-variabler og `light-dark()`
 - **Håndlagde SVG-diagrammer** (`src/components/SvgCharts.tsx`)
-- **Dexie 4 (IndexedDB)** for offline-first lokal lagring
-- **`vite-plugin-pwa`** (manifest, service worker og offline-caching av fonter)
-- **`@supabase/supabase-js` v2** (valgfritt, koblet mot Postgres-skjemaet `grunkr`)
+- **Dexie 4 (IndexedDB, v3)** for offline-first lokal lagring og automatisk migrering fra v1/v2
+- **`vite-plugin-pwa`** (manifest, service worker og offline-caching)
+- **`@supabase/supabase-js` v2** (koblet mot Postgres-skjemaet `grunkr`)
 - **Vitest 2** + jsdom + React Testing Library + `fake-indexeddb`
 
 ## Lokal utvikling og tester
@@ -55,28 +56,15 @@ npm run build    # type-sjekk (tsc -b) + produksjonsbygg
 npm run icons    # regenererer PNG-ikoner fra public/icons/icon.svg
 ```
 
-## Lokal modus vs. sky-modus (Supabase)
+## Supabase-oppsett (`grunkr` i `sandbox`)
 
-Appen kjører **local-first uten innlogging** som standard: alle data lagres lokalt i nettleseren (IndexedDB).
+Appen er som standard konfigurert mot `sandbox`-prosjektet (`afhwprvvkmsdqhlhppkj`) og skjemaet `grunkr` (kan overstyres med `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`, eller slås av lokalt med `VITE_LOCAL_ONLY=true`).
 
-Når `VITE_SUPABASE_URL` og `VITE_SUPABASE_ANON_KEY` settes ved byggetid (se `.env.example`), aktiveres valgfri pålogging og automatisk synkronisering under **Innstillinger** mot skjemaet `grunkr`. Du kan logge inn med enten full e-post (f.eks. eksisterende bruker i `sandbox`) eller et kort brukernavn (internt mappet til `<brukernavn>@grunkr.app`).
+Migrasjoner i [`supabase/schema.sql`](supabase/schema.sql):
 
-### Oppsett av Supabase-skjemaet `grunkr`
-
-Skjemaet er opprettet i det delte Supabase-prosjektet **`sandbox`** (`afhwprvvkmsdqhlhppkj`) med migrasjonen `grunkr_schema` (tilsvarende [`supabase/schema.sql`](supabase/schema.sql)):
-
-- 6 tabeller i skjemaet `grunkr`: `categories`, `budget_items`, `loans`, `savings_goals`, `net_worth_items`, `net_worth_snapshots`
-- Row Level Security (RLS) aktivert med eier-policyer (`to authenticated`, `user_id = (select auth.uid())`)
-- Minste privilegium: `usage` trukket tilbake fra `anon` og `public`
-- Server-side last-write-wins trigger (`grunkr.enforce_lww_updated_at()`, `SECURITY INVOKER`, låst `search_path = ''`)
-
-**Manuelle steg for å aktivere sky-modus i produksjon:**
-
-1. I Supabase Dashboard (**sandbox** → **Project Settings → API → Exposed schemas**): legg til `grunkr`.
-2. (Valgfritt) I **Authentication → Users → Add user**: opprett en `<brukernavn>@grunkr.app`-bruker med **Auto Confirm User** (eller bruk en eksisterende e-postbruker i `sandbox`).
-3. I GitHub-repoet (**Settings → Secrets and variables → Actions → Variables**): legg til `VITE_SUPABASE_URL` og `VITE_SUPABASE_ANON_KEY` (publishable key).
-4. Kjør workflowen **Deploy til GitHub Pages** på nytt.
+- `grunkr.plan_versions` (ny i v3): lagrer versjonerte snapshots (`production`, `draft`, `archived`) som JSONB med RLS (`to authenticated`, `user_id = (select auth.uid())`) og LWW-trigger.
+- Eldre tabeller (`categories`, `budget_items`, `people`, `shared_accounts`, `shared_expenses`, `loans`, `savings_goals`, `net_worth_items`, `net_worth_snapshots`) beholdes urørt for bakoverkompatibilitet.
 
 ## Deployment (GitHub Pages)
 
-Repoet inneholder `.github/workflows/deploy-pages.yml` som bygger og deployer til GitHub Pages (`https://bjeil.github.io/grunkr/`) ved push til `main`. Aktiver GitHub Pages med kilde **GitHub Actions** under **Settings → Pages** i repoet.
+Repoet inneholder `.github/workflows/deploy-pages.yml` som bygger og deployer til GitHub Pages (`https://bjeil.github.io/grunkr/`) ved push til `main`.
