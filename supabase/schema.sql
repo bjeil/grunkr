@@ -387,3 +387,47 @@ create policy shared_expenses_update_own on grunkr.shared_expenses
   for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
 create policy shared_expenses_delete_own on grunkr.shared_expenses
   for delete to authenticated using (user_id = (select auth.uid()));
+
+-- 10. Versjonskontroll for budsjett og Felles kontoer (utkast, produksjon og arkiverte versjoner)
+create table if not exists grunkr.plan_versions (
+  id uuid primary key,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  version_number integer not null check (version_number >= 1),
+  name text not null check (char_length(name) between 1 and 120),
+  description text not null default '',
+  status text not null check (status in ('production', 'draft', 'archived')),
+  snapshot jsonb not null default '{}'::jsonb,
+  parent_version_id uuid references grunkr.plan_versions(id) on delete set null,
+  published_at timestamptz,
+  archived_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted boolean not null default false
+);
+
+create index if not exists plan_versions_user_id_idx on grunkr.plan_versions(user_id);
+create index if not exists plan_versions_user_updated_idx on grunkr.plan_versions(user_id, updated_at);
+create index if not exists plan_versions_parent_version_id_idx on grunkr.plan_versions(parent_version_id);
+
+drop trigger if exists plan_versions_lww_guard on grunkr.plan_versions;
+create trigger plan_versions_lww_guard
+  before update on grunkr.plan_versions
+  for each row execute function grunkr.enforce_lww_updated_at();
+
+grant select, insert, update, delete on table grunkr.plan_versions to authenticated;
+
+alter table grunkr.plan_versions enable row level security;
+
+drop policy if exists plan_versions_select_own on grunkr.plan_versions;
+drop policy if exists plan_versions_insert_own on grunkr.plan_versions;
+drop policy if exists plan_versions_update_own on grunkr.plan_versions;
+drop policy if exists plan_versions_delete_own on grunkr.plan_versions;
+
+create policy plan_versions_select_own on grunkr.plan_versions
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy plan_versions_insert_own on grunkr.plan_versions
+  for insert to authenticated with check (user_id = (select auth.uid()));
+create policy plan_versions_update_own on grunkr.plan_versions
+  for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy plan_versions_delete_own on grunkr.plan_versions
+  for delete to authenticated using (user_id = (select auth.uid()));

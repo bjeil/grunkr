@@ -1,33 +1,12 @@
 import type { Table } from 'dexie';
 import { db as defaultDb, kvGet, kvSet, onLocalDataChange, type GrunkrDB } from './db';
 import { isCloudEnabled, supabase as defaultSupabase } from './supabase';
-import type {
-  BudgetItem,
-  BudgetItemRow,
-  Category,
-  CategoryRow,
-  Loan,
-  LoanRow,
-  NetWorthItem,
-  NetWorthItemRow,
-  NetWorthSnapshot,
-  NetWorthSnapshotRow,
-  Person,
-  PersonRow,
-  SavingsGoal,
-  SavingsGoalRow,
-  SharedAccount,
-  SharedAccountRow,
-  SharedExpense,
-  SharedExpenseRow,
-  SyncMeta,
-  SyncState
-} from './types';
+import type { PlanVersion, PlanVersionRow, SyncMeta, SyncState } from './types';
 
 const LAST_SYNC_KEY = 'grunkr_last_sync';
 const CURSOR_KEY = 'grunkr_cursor';
-const PULL_PAGE_SIZE = 500;
-const PUSH_BATCH_SIZE = 100;
+const PULL_PAGE_SIZE = 200;
+const PUSH_BATCH_SIZE = 50;
 
 export interface SyncQueryResult<R> {
   data: R[] | null;
@@ -52,260 +31,40 @@ export interface SyncClient {
   };
 }
 
-const num = (v: number | string | null | undefined, fallback = 0): number => {
-  const n = typeof v === 'number' ? v : Number(v);
-  return Number.isFinite(n) ? n : fallback;
-};
-
-// Mappers
-const personToRow = (p: Person): PersonRow => ({
-  id: p.id,
-  user_id: p.userId,
-  name: p.name,
-  ownership_share: p.ownershipShare,
-  color: p.color,
-  included_shared_account_ids: p.includedSharedAccountIds ?? [],
-  sort_order: p.sortOrder,
-  updated_at: p.updatedAt,
-  deleted: p.deleted
+export const planVersionToRow = (v: PlanVersion): PlanVersionRow => ({
+  id: v.id,
+  user_id: v.userId,
+  version_number: v.versionNumber,
+  name: v.name,
+  description: v.description ?? '',
+  status: v.status,
+  snapshot: v.snapshot,
+  parent_version_id: v.parentVersionId ?? null,
+  published_at: v.publishedAt ?? null,
+  archived_at: v.archivedAt ?? null,
+  created_at: v.createdAt,
+  updated_at: v.updatedAt,
+  deleted: v.deleted
 });
 
-const rowToPerson = (r: PersonRow): Person => ({
+export const rowToPlanVersion = (r: PlanVersionRow): PlanVersion => ({
   id: r.id,
   userId: r.user_id,
-  name: r.name,
-  ownershipShare: num(r.ownership_share),
-  color: r.color,
-  includedSharedAccountIds: Array.isArray(r.included_shared_account_ids) ? r.included_shared_account_ids : [],
-  sortOrder: r.sort_order,
-  updatedAt: r.updated_at,
-  deleted: r.deleted,
-  dirty: 0
-});
-
-const sharedAccountToRow = (a: SharedAccount): SharedAccountRow => ({
-  id: a.id,
-  user_id: a.userId,
-  name: a.name,
-  description: a.description ?? '',
-  sort_order: a.sortOrder,
-  updated_at: a.updatedAt,
-  deleted: a.deleted
-});
-
-const rowToSharedAccount = (r: SharedAccountRow): SharedAccount => ({
-  id: r.id,
-  userId: r.user_id,
+  versionNumber: r.version_number,
   name: r.name,
   description: r.description ?? '',
-  sortOrder: r.sort_order,
-  updatedAt: r.updated_at,
-  deleted: r.deleted,
-  dirty: 0
-});
-
-const sharedExpenseToRow = (e: SharedExpense): SharedExpenseRow => ({
-  id: e.id,
-  user_id: e.userId,
-  account_id: e.accountId,
-  name: e.name,
-  group_label: e.groupLabel ?? '',
-  amount: e.amount,
-  split_type: e.splitType,
-  participant_ids: e.participantIds ?? [],
-  split_shares: e.splitShares ?? {},
-  note: e.note ?? '',
-  sort_order: e.sortOrder,
-  updated_at: e.updatedAt,
-  deleted: e.deleted
-});
-
-const rowToSharedExpense = (r: SharedExpenseRow): SharedExpense => ({
-  id: r.id,
-  userId: r.user_id,
-  accountId: r.account_id,
-  name: r.name,
-  groupLabel: r.group_label ?? '',
-  amount: num(r.amount),
-  splitType: r.split_type,
-  participantIds: Array.isArray(r.participant_ids) ? r.participant_ids : [],
-  splitShares: r.split_shares && typeof r.split_shares === 'object' ? r.split_shares : {},
-  note: r.note ?? '',
-  sortOrder: r.sort_order,
-  updatedAt: r.updated_at,
-  deleted: r.deleted,
-  dirty: 0
-});
-
-const categoryToRow = (c: Category): CategoryRow => ({
-  id: c.id,
-  user_id: c.userId,
-  name: c.name,
-  kind: c.kind,
-  color: c.color,
-  sort_order: c.sortOrder,
-  updated_at: c.updatedAt,
-  deleted: c.deleted
-});
-
-const rowToCategory = (r: CategoryRow): Category => ({
-  id: r.id,
-  userId: r.user_id,
-  name: r.name,
-  kind: r.kind,
-  color: r.color,
-  sortOrder: r.sort_order,
-  updatedAt: r.updated_at,
-  deleted: r.deleted,
-  dirty: 0
-});
-
-const budgetItemToRow = (b: BudgetItem): BudgetItemRow => ({
-  id: b.id,
-  user_id: b.userId,
-  kind: b.kind,
-  name: b.name,
-  category_id: b.categoryId,
-  person_id: b.personId ?? null,
-  amount: b.amount,
-  recurrence: b.recurrence,
-  month: b.month,
-  end_month: b.endMonth,
-  month_overrides: b.monthOverrides ?? {},
-  note: b.note ?? '',
-  updated_at: b.updatedAt,
-  deleted: b.deleted
-});
-
-const rowToBudgetItem = (r: BudgetItemRow): BudgetItem => ({
-  id: r.id,
-  userId: r.user_id,
-  kind: r.kind,
-  name: r.name,
-  categoryId: r.category_id,
-  personId: r.person_id ?? null,
-  amount: num(r.amount),
-  recurrence: r.recurrence,
-  month: r.month,
-  endMonth: r.end_month,
-  monthOverrides: r.month_overrides ?? {},
-  note: r.note ?? '',
-  updatedAt: r.updated_at,
-  deleted: r.deleted,
-  dirty: 0
-});
-
-const loanToRow = (l: Loan): LoanRow => ({
-  id: l.id,
-  user_id: l.userId,
-  name: l.name,
-  loan_type: l.loanType,
-  principal: l.principal,
-  annual_rate: l.annualRate,
-  term_years: l.termYears,
-  payments_per_year: l.paymentsPerYear,
-  term_fee: l.termFee,
-  start_month: l.startMonth,
-  extra_payment: l.extraPayment,
-  lump_sum_amount: l.lumpSumAmount,
-  lump_sum_term: l.lumpSumTerm,
-  rate_delta: l.rateDelta,
-  updated_at: l.updatedAt,
-  deleted: l.deleted
-});
-
-const rowToLoan = (r: LoanRow): Loan => ({
-  id: r.id,
-  userId: r.user_id,
-  name: r.name,
-  loanType: r.loan_type,
-  principal: num(r.principal),
-  annualRate: num(r.annual_rate),
-  termYears: num(r.term_years),
-  paymentsPerYear: r.payments_per_year,
-  termFee: num(r.term_fee),
-  startMonth: r.start_month,
-  extraPayment: num(r.extra_payment),
-  lumpSumAmount: num(r.lump_sum_amount),
-  lumpSumTerm: r.lump_sum_term,
-  rateDelta: num(r.rate_delta),
-  updatedAt: r.updated_at,
-  deleted: r.deleted,
-  dirty: 0
-});
-
-const goalToRow = (g: SavingsGoal): SavingsGoalRow => ({
-  id: g.id,
-  user_id: g.userId,
-  name: g.name,
-  target_amount: g.targetAmount,
-  current_amount: g.currentAmount,
-  monthly_contribution: g.monthlyContribution,
-  target_date: g.targetDate,
-  color: g.color,
-  note: g.note ?? '',
-  updated_at: g.updatedAt,
-  deleted: g.deleted
-});
-
-const rowToGoal = (r: SavingsGoalRow): SavingsGoal => ({
-  id: r.id,
-  userId: r.user_id,
-  name: r.name,
-  targetAmount: num(r.target_amount),
-  currentAmount: num(r.current_amount),
-  monthlyContribution: num(r.monthly_contribution),
-  targetDate: r.target_date,
-  color: r.color,
-  note: r.note ?? '',
-  updatedAt: r.updated_at,
-  deleted: r.deleted,
-  dirty: 0
-});
-
-const netWorthItemToRow = (i: NetWorthItem): NetWorthItemRow => ({
-  id: i.id,
-  user_id: i.userId,
-  kind: i.kind,
-  category: i.category,
-  name: i.name,
-  amount: i.amount,
-  note: i.note ?? '',
-  updated_at: i.updatedAt,
-  deleted: i.deleted
-});
-
-const rowToNetWorthItem = (r: NetWorthItemRow): NetWorthItem => ({
-  id: r.id,
-  userId: r.user_id,
-  kind: r.kind,
-  category: r.category,
-  name: r.name,
-  amount: num(r.amount),
-  note: r.note ?? '',
-  updatedAt: r.updated_at,
-  deleted: r.deleted,
-  dirty: 0
-});
-
-const snapshotToRow = (s: NetWorthSnapshot): NetWorthSnapshotRow => ({
-  id: s.id,
-  user_id: s.userId,
-  month: s.month,
-  total_assets: s.totalAssets,
-  total_liabilities: s.totalLiabilities,
-  net_worth: s.netWorth,
-  updated_at: s.updatedAt,
-  deleted: s.deleted
-});
-
-const rowToSnapshot = (r: NetWorthSnapshotRow): NetWorthSnapshot => ({
-  id: r.id,
-  userId: r.user_id,
-  month: r.month,
-  totalAssets: num(r.total_assets),
-  totalLiabilities: num(r.total_liabilities),
-  netWorth: num(r.net_worth),
+  status: r.status,
+  snapshot: r.snapshot ?? {
+    people: [],
+    sharedAccounts: [],
+    sharedExpenses: [],
+    categories: [],
+    budgetItems: []
+  },
+  parentVersionId: r.parent_version_id ?? null,
+  publishedAt: r.published_at ?? null,
+  archivedAt: r.archived_at ?? null,
+  createdAt: r.created_at,
   updatedAt: r.updated_at,
   deleted: r.deleted,
   dirty: 0
@@ -451,18 +210,7 @@ export class SyncManager {
   }
 
   async countPending(userId: string): Promise<number> {
-    const counts = await Promise.all([
-      this.database.people.where('[userId+dirty]').equals([userId, 1]).count(),
-      this.database.sharedAccounts.where('[userId+dirty]').equals([userId, 1]).count(),
-      this.database.sharedExpenses.where('[userId+dirty]').equals([userId, 1]).count(),
-      this.database.categories.where('[userId+dirty]').equals([userId, 1]).count(),
-      this.database.budgetItems.where('[userId+dirty]').equals([userId, 1]).count(),
-      this.database.loans.where('[userId+dirty]').equals([userId, 1]).count(),
-      this.database.savingsGoals.where('[userId+dirty]').equals([userId, 1]).count(),
-      this.database.netWorthItems.where('[userId+dirty]').equals([userId, 1]).count(),
-      this.database.netWorthSnapshots.where('[userId+dirty]').equals([userId, 1]).count()
-    ]);
-    return counts.reduce((s, n) => s + n, 0);
+    return this.database.planVersions.where('[userId+dirty]').equals([userId, 1]).count();
   }
 
   async start(userId: string, onDataUpdated?: () => void): Promise<void> {
@@ -483,7 +231,7 @@ export class SyncManager {
       if (this.userId) {
         void this.countPending(this.userId).then((n) => this.setState({ pendingPush: n }));
       }
-      this.scheduleSync(1500);
+      this.scheduleSync(1200);
     });
 
     if (typeof window !== 'undefined') {
@@ -497,7 +245,8 @@ export class SyncManager {
       }
     }, 60_000);
 
-    void this.syncNow();
+    // Wait for initial pull so App.tsx pulls cloud versions before bootstrapping v1
+    await this.syncNow();
   }
 
   stop(): void {
@@ -529,7 +278,7 @@ export class SyncManager {
     this.setState({ status: 'offline' });
   };
 
-  scheduleSync(delayMs = 1500): void {
+  scheduleSync(delayMs = 1200): void {
     if (!this.enabled || !this.client || !this.userId) return;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     this.debounceTimer = setTimeout(() => {
@@ -557,33 +306,22 @@ export class SyncManager {
         }
         this.setState({ status: 'syncing', lastError: null });
         try {
-          // Strict FK order: people -> categories -> shared_accounts -> shared_expenses -> budget_items -> rest
-          const rPeople = await syncTable(this.database.people, 'people', userId, this.client!, personToRow, rowToPerson, this.database);
-          const rCats = await syncTable(this.database.categories, 'categories', userId, this.client!, categoryToRow, rowToCategory, this.database);
-          const rAccs = await syncTable(this.database.sharedAccounts, 'shared_accounts', userId, this.client!, sharedAccountToRow, rowToSharedAccount, this.database);
-          const rExps = await syncTable(this.database.sharedExpenses, 'shared_expenses', userId, this.client!, sharedExpenseToRow, rowToSharedExpense, this.database);
-          const rBudget = await syncTable(this.database.budgetItems, 'budget_items', userId, this.client!, budgetItemToRow, rowToBudgetItem, this.database);
-          const rLoans = await syncTable(this.database.loans, 'loans', userId, this.client!, loanToRow, rowToLoan, this.database);
-          const rGoals = await syncTable(this.database.savingsGoals, 'savings_goals', userId, this.client!, goalToRow, rowToGoal, this.database);
-          const rNw = await syncTable(this.database.netWorthItems, 'net_worth_items', userId, this.client!, netWorthItemToRow, rowToNetWorthItem, this.database);
-          const rSnaps = await syncTable(this.database.netWorthSnapshots, 'net_worth_snapshots', userId, this.client!, snapshotToRow, rowToSnapshot, this.database);
+          const res = await syncTable(
+            this.database.planVersions,
+            'plan_versions',
+            userId,
+            this.client!,
+            planVersionToRow,
+            rowToPlanVersion,
+            this.database
+          );
 
           const now = new Date().toISOString();
           await kvSet(`${LAST_SYNC_KEY}:${userId}`, now, this.database);
           const pending = await this.countPending(userId);
           this.setState({ status: 'idle', lastSyncAt: now, lastError: null, pendingPush: pending });
 
-          const pulledTotal =
-            rPeople.pulled +
-            rCats.pulled +
-            rAccs.pulled +
-            rExps.pulled +
-            rBudget.pulled +
-            rLoans.pulled +
-            rGoals.pulled +
-            rNw.pulled +
-            rSnaps.pulled;
-          if (pulledTotal > 0) {
+          if (res.pulled > 0) {
             this.onDataUpdated?.();
           }
         } catch (err) {

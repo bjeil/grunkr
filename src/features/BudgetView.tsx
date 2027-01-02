@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -44,6 +44,8 @@ interface BudgetViewProps {
   userId: string;
   month: string;
   onMonthChange: (next: string) => void;
+  versionBar?: ReactNode;
+  readOnly?: boolean;
   people: Person[];
   selectedPersonId: string | null;
   onSelectPerson: (personId: string | null) => void;
@@ -197,7 +199,9 @@ export function BudgetView({
   onSaveItem,
   onBulkImport,
   onDeleteItem,
-  onLoadSample
+  onLoadSample,
+  versionBar,
+  readOnly = false
 }: BudgetViewProps) {
   const [recurrenceFilter, setRecurrenceFilter] = useState<'all' | Recurrence>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -394,7 +398,7 @@ export function BudgetView({
           </span>
         </div>
 
-        <div className="table-scroll">
+        <div className={`table-scroll ${readOnly ? 'readonly-zone' : ''}`}>
           <table className="data-table">
             <thead>
               <tr>
@@ -574,12 +578,14 @@ export function BudgetView({
               I dag
             </button>
           )}
-          <button type="button" className="btn" onClick={() => setCsvOpen(true)}>
+          <button type="button" className="btn" disabled={readOnly} onClick={() => setCsvOpen(true)}>
             <FileSpreadsheet size={16} aria-hidden="true" />
             Importer CSV
           </button>
         </div>
       </div>
+
+      {versionBar}
 
       {/* Person Switcher Bar */}
       <div className="pill-strip" role="group" aria-label="Velg personbudsjett">
@@ -612,6 +618,7 @@ export function BudgetView({
         <button
           type="button"
           className="btn btn-sm"
+          disabled={readOnly}
           onClick={() => setNewPersonOpen(true)}
         >
           <UserPlus size={14} aria-hidden="true" />
@@ -619,11 +626,11 @@ export function BudgetView({
         </button>
       </div>
 
-      {!hasAnyItems && (
+      {!hasAnyItems && !readOnly && (
         <div className="banner">
           <div>
             <strong>Tomt budsjett?</strong> Last inn eksempeldata med <strong>FELLES BOLIG</strong>,{' '}
-            <strong>FELLES BK</strong>, personlige budsjetter for BE/KL/AME, lån, sparemål og formue.
+            <strong>FELLES BK</strong> og personlige budsjetter for BE, KL og AME.
           </div>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => void onLoadSample()}>
             <Sparkles size={14} aria-hidden="true" />
@@ -753,12 +760,12 @@ export function BudgetView({
 
       {/* Shared Accounts Contribution Section */}
       {sharedAccounts.length > 0 && (
-        <section className="card" aria-label="Fellesutgifter fra Shared accounts">
+        <section className="card" aria-label="Fellesutgifter fra Felles kontoer">
           <div className="card-head">
             <div>
               <h2 className="card-title">
                 <Users size={17} aria-hidden="true" />
-                Fellesutgifter (fra Shared accounts)
+                Fellesutgifter (fra Felles kontoer)
               </h2>
               <p className="card-meta">
                 {activePerson
@@ -771,7 +778,7 @@ export function BudgetView({
                 {formatNok(summary.sharedExpenseTotal)}
               </span>
               <button type="button" className="btn btn-sm" onClick={onOpenSharedAccounts}>
-                Rediger i Shared accounts
+                Rediger i Felles kontoer
               </button>
             </div>
           </div>
@@ -786,12 +793,15 @@ export function BudgetView({
                       className={`shared-contrib-card ${isIncluded ? '' : 'is-excluded'}`}
                     >
                       <div className="shared-contrib-top">
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: readOnly ? 'default' : 'pointer' }}>
                           <input
                             type="checkbox"
                             checked={isIncluded}
+                            disabled={readOnly}
                             aria-label={`Inkluder ${account.name} i ${activePerson.name} sitt budsjett`}
-                            onChange={(e) => void toggleSharedAccountForPerson(account.id, e.target.checked)}
+                            onChange={(e) => {
+                              if (!readOnly) void toggleSharedAccountForPerson(account.id, e.target.checked);
+                            }}
                           />
                           <strong>{account.name}</strong>
                           {!isIncluded && <span className="badge badge-neutral">Ikke inkludert</span>}
@@ -903,7 +913,7 @@ export function BudgetView({
             />
           </label>
           <label className="field">
-            <span className="field-label">Eierandel-vekt (brukes i Shared accounts)</span>
+            <span className="field-label">Eierandel-vekt (brukes i Felles kontoer)</span>
             <input
               type="text"
               inputMode="decimal"

@@ -1,39 +1,37 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Calculator, PiggyBank, Settings, TrendingUp, Users, Wallet } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Calculator, PiggyBank, Settings, Users, Wallet } from 'lucide-react';
 import type {
   AppTab,
   BudgetItem,
   Category,
   ColorSchemePreference,
-  Loan,
-  NetWorthItem,
-  NetWorthSnapshot,
   Person,
-  SavingsGoal,
+  PlanSnapshot,
+  PlanVersion,
   SharedAccount,
   SharedExpense,
   SyncState
 } from './lib/types';
 import {
+  applySampleSharedToSnapshot,
+  applySampleToSnapshot,
   clearUserData,
-  countLocalRecords,
-  db,
+  countLocalPlanVersions,
+  createDraftFromVersion,
+  ensureInitialProductionVersion,
   exportUserBackup,
   importUserBackup,
-  loadSampleDataIntoDb,
-  loadSampleSharedSetupIntoDb,
-  loadUserDataset,
-  migrateLocalDataToUser,
-  restoreEntity,
-  saveEntity,
-  seedDefaultCategoriesIfNeeded,
-  seedDefaultPeopleIfNeeded,
-  softDeleteEntity,
-  type UserDataset
+  loadPlanVersions,
+  migrateLocalPlanVersionsToUser,
+  publishDraftToProduction,
+  restorePlanVersion,
+  savePlanVersion,
+  softDeletePlanVersion
 } from './lib/db';
 import { LOCAL_USER_ID, getDisplayName, getSessionUserId, login, logout, onAuthChange } from './lib/auth';
 import { isCloudEnabled } from './lib/supabase';
 import { syncManager } from './lib/sync';
+import { resolveProductionVersion } from './lib/versionDiff';
 import { currentMonth } from './lib/format';
 import {
   applyColorScheme,
@@ -41,43 +39,42 @@ import {
   setColorSchemePreference,
   subscribeColorScheme
 } from './lib/theme';
+import { LoginView } from './features/LoginView';
 import { BudgetView } from './features/BudgetView';
 import { SharedAccountsView } from './features/SharedAccountsView';
 import { LoanView } from './features/LoanView';
 import { SavingsView } from './features/SavingsView';
-import { NetWorthView } from './features/NetWorthView';
 import { SettingsView } from './features/SettingsView';
+import { VersionBar } from './components/VersionBar';
 import { Toast, type ToastMessage } from './components/Toast';
 import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 
 const NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string; icon: typeof Wallet }> = [
   { id: 'budget', label: 'Budsjett', mobileLabel: 'Budsjett', icon: Wallet },
-  { id: 'shared', label: 'Shared accounts', mobileLabel: 'Felles', icon: Users },
+  { id: 'shared', label: 'Felles kontoer', mobileLabel: 'Felles', icon: Users },
   { id: 'loan', label: 'Lån', mobileLabel: 'Lån', icon: Calculator },
   { id: 'savings', label: 'Sparing', mobileLabel: 'Sparing', icon: PiggyBank },
-  { id: 'networth', label: 'Formue', mobileLabel: 'Formue', icon: TrendingUp },
   { id: 'settings', label: 'Innstillinger', mobileLabel: 'Mer', icon: Settings }
 ];
 
-const EMPTY_DATASET: UserDataset = {
-  people: [],
-  sharedAccounts: [],
-  sharedExpenses: [],
-  categories: [],
-  budgetItems: [],
-  loans: [],
-  savingsGoals: [],
-  netWorthItems: [],
-  netWorthSnapshots: []
-};
+function upsertById<T extends { id: string }>(list: T[], item: T): T[] {
+  const idx = list.findIndex((x) => x.id === item.id);
+  if (idx === -1) return [...list, item];
+  const copy = list.slice();
+  copy[idx] = item;
+  return copy;
+}
 
 export function App() {
   const [tab, setTab] = useState<AppTab>('budget');
   const [month, setMonth] = useState<string>(() => currentMonth());
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [localBypass, setLocalBypass] = useState(false);
   const [displayName, setDisplayName] = useState('Lokal modus');
-  const [dataset, setDataset] = useState<UserDataset>(EMPTY_DATASET);
+  const [versions, setVersions] = useState<PlanVersion[]>([]);
+  const [activeVersionId, setActiveVersionId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [themePref, setThemePref] = useState<ColorSchemePreference>(() => getStoredColorScheme());
   const [syncState, setSyncState] = useState<SyncState>(() => syncManager.getState());
@@ -89,6 +86,21 @@ export function App() {
 
   const activeUserId = authUserId ?? LOCAL_USER_ID;
 
+  const productionVersion = useMemo(() => resolveProductionVersion(versions), [versions]);
+  const activeVersion = useMemo(
+    () => versions.find((v) => v.id === activeVersionId) ?? productionVersion ?? versions[0] ?? null,
+    [versions, activeVersionId, productionVersion]
+  );
+
+  const snapshot: PlanSnapshot = activeVersion?.snapshot ?? {
+    people: [],
+    sharedAccounts: [],
+    sharedExpenses: [],
+    categories: [],
+    budgetItems: []
+  };
+  const isReadOnly = activeVersion?.status === 'archived';
+
   const showToast = useCallback((text: string, actionLabel?: string, onAction?: () => void) => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     const id = ++toastIdRef.current;
@@ -98,25 +110,57 @@ export function App() {
     }, 5200);
   }, []);
 
-  const refreshData = useCallback(async (uid: string) => {
-    await Promise.all([seedDefaultCategoriesIfNeeded(uid), seedDefaultPeopleIfNeeded(uid)]);
-    const data = await loadUserDataset(uid);
-    setDataset(data);
-
-    setSelectedPersonId((prev) => {
-      if (prev && data.people.some((p) => p.id === prev)) return prev;
-      if (prev === null && initializedPersonRef.current) return null;
-      initializedPersonRef.current = true;
-      return data.people[0]?.id ?? null;
+  const applyVersionsToState = useCallback((list: PlanVersion[], preferredId?: string | null) => {
+    setVersions(list);
+    setActiveVersionId((prev) => {
+      const target = preferredId !== undefined ? preferredId : prev;
+      if (target && list.some((v) => v.id === target)) return target;
+      return resolveProductionVersion(list)?.id ?? list[0]?.id ?? null;
     });
 
-    if (uid !== LOCAL_USER_ID) {
-      const localCount = await countLocalRecords(LOCAL_USER_ID);
-      setLocalPendingMigrationCount(localCount);
-    } else {
-      setLocalPendingMigrationCount(0);
-    }
+    const resolved =
+      (preferredId ? list.find((v) => v.id === preferredId) : null) ??
+      resolveProductionVersion(list) ??
+      list[0] ??
+      null;
+    const activePeople = resolved?.snapshot.people.filter((p) => !p.deleted) ?? [];
+    setSelectedPersonId((prev) => {
+      if (prev && activePeople.some((p) => p.id === prev)) return prev;
+      if (prev === null && initializedPersonRef.current) return null;
+      initializedPersonRef.current = true;
+      return activePeople[0]?.id ?? null;
+    });
   }, []);
+
+  const refreshFromDb = useCallback(
+    async (uid: string, ensureInitial = true, preferredVersionId?: string | null) => {
+      const list = ensureInitial ? await ensureInitialProductionVersion(uid) : await loadPlanVersions(uid);
+      applyVersionsToState(list, preferredVersionId);
+
+      if (uid !== LOCAL_USER_ID) {
+        const localCount = await countLocalPlanVersions(LOCAL_USER_ID);
+        setLocalPendingMigrationCount(localCount);
+      } else {
+        setLocalPendingMigrationCount(0);
+      }
+    },
+    [applyVersionsToState]
+  );
+
+  const bootstrapUser = useCallback(
+    async (uid: string | null) => {
+      if (uid) {
+        // Pull cloud versions BEFORE creating an initial local v1 so a second device won't shadow cloud prod.
+        await syncManager.start(uid, () => void refreshFromDb(uid, false));
+        await refreshFromDb(uid, true);
+        void syncManager.syncNow();
+      } else {
+        syncManager.stop();
+        await refreshFromDb(LOCAL_USER_ID, true);
+      }
+    },
+    [refreshFromDb]
+  );
 
   useEffect(() => {
     applyColorScheme(themePref);
@@ -133,24 +177,23 @@ export function App() {
       setAuthUserId(uid);
       const name = await getDisplayName();
       if (active) setDisplayName(name);
-      await refreshData(uid ?? LOCAL_USER_ID);
-      if (active) setLoading(false);
-      if (uid) {
-        void syncManager.start(uid, () => void refreshData(uid));
+      setAuthChecked(true);
+
+      if (uid || !isCloudEnabled) {
+        await bootstrapUser(uid);
+      } else {
+        await refreshFromDb(LOCAL_USER_ID, true);
       }
+      if (active) setLoading(false);
     };
 
     void init();
 
     const unsubAuth = onAuthChange((nextUid) => {
       setAuthUserId(nextUid);
+      if (nextUid) setLocalBypass(false);
       void getDisplayName().then(setDisplayName);
-      void refreshData(nextUid ?? LOCAL_USER_ID);
-      if (nextUid) {
-        void syncManager.start(nextUid, () => void refreshData(nextUid));
-      } else {
-        syncManager.stop();
-      }
+      void bootstrapUser(nextUid);
     });
 
     return () => {
@@ -159,193 +202,235 @@ export function App() {
       unsubSync();
       syncManager.stop();
     };
-  }, [refreshData]);
+  }, [bootstrapUser, refreshFromDb]);
 
   const handleChangeTheme = (pref: ColorSchemePreference) => {
     setThemePref(pref);
     setColorSchemePreference(pref);
   };
 
-  // People handlers
+  const updateActiveSnapshot = useCallback(
+    async (updater: (current: PlanSnapshot) => PlanSnapshot): Promise<PlanVersion | null> => {
+      if (!activeVersion) return null;
+      if (activeVersion.status === 'archived') {
+        showToast('Arkiverte versjoner er skrivebeskyttet. Opprett et utkast for å gjøre endringer.');
+        return null;
+      }
+      const nextSnapshot = updater(activeVersion.snapshot);
+      const saved = await savePlanVersion({ ...activeVersion, snapshot: nextSnapshot });
+      setVersions((prev) => upsertById(prev, saved));
+      return saved;
+    },
+    [activeVersion, showToast]
+  );
+
+  // Version control handlers
+  const handleCreateDraft = async (source: PlanVersion, name: string, description: string) => {
+    const draft = await createDraftFromVersion(activeUserId, source, name, description);
+    await refreshFromDb(activeUserId, false, draft.id);
+    showToast(`Opprettet utkast «${draft.name}» (v${draft.versionNumber}).`);
+  };
+
+  const handlePublishDraft = async (draftId: string, name: string, description: string) => {
+    const published = await publishDraftToProduction(activeUserId, draftId, { name, description });
+    if (published) {
+      await refreshFromDb(activeUserId, false, published.id);
+      showToast(`Publiserte «${published.name}» (v${published.versionNumber}) til produksjon.`);
+    }
+  };
+
+  const handleDeleteVersion = async (version: PlanVersion) => {
+    const prev = await softDeletePlanVersion(version.id);
+    if (!prev) return;
+    await refreshFromDb(activeUserId, false, activeVersionId === version.id ? null : activeVersionId);
+    showToast(`Slettet versjon «${version.name}».`, 'Angre', () => {
+      void restorePlanVersion(prev).then(() => refreshFromDb(activeUserId, false, prev.id));
+    });
+  };
+
+  // People handlers (stored inside active version snapshot)
   const handleSavePerson = async (person: Person) => {
-    await saveEntity(db.people, person);
-    await refreshData(activeUserId);
+    await updateActiveSnapshot((snap) => ({
+      ...snap,
+      people: upsertById(snap.people, person)
+    }));
   };
 
   const handleDeletePerson = async (person: Person) => {
-    const prev = await softDeleteEntity(db.people, person.id);
-    await refreshData(activeUserId);
-    if (prev) {
+    const prevPeople = snapshot.people;
+    const ok = await updateActiveSnapshot((snap) => ({
+      ...snap,
+      people: snap.people.filter((p) => p.id !== person.id)
+    }));
+    if (ok) {
+      setSelectedPersonId((prev) => (prev === person.id ? null : prev));
       showToast(`Slettet person «${person.name}».`, 'Angre', () => {
-        void restoreEntity(db.people, prev).then(() => refreshData(activeUserId));
+        void updateActiveSnapshot((snap) => ({ ...snap, people: prevPeople }));
       });
     }
   };
 
   // Shared accounts & expenses handlers
   const handleSaveSharedAccount = async (account: SharedAccount) => {
-    await saveEntity(db.sharedAccounts, account);
-    await refreshData(activeUserId);
+    await updateActiveSnapshot((snap) => ({
+      ...snap,
+      sharedAccounts: upsertById(snap.sharedAccounts, account)
+    }));
   };
 
   const handleDeleteSharedAccount = async (account: SharedAccount) => {
-    const prev = await softDeleteEntity(db.sharedAccounts, account.id);
-    await refreshData(activeUserId);
-    if (prev) {
+    const prevAccounts = snapshot.sharedAccounts;
+    const prevExpenses = snapshot.sharedExpenses;
+    const ok = await updateActiveSnapshot((snap) => ({
+      ...snap,
+      sharedAccounts: snap.sharedAccounts.filter((a) => a.id !== account.id),
+      sharedExpenses: snap.sharedExpenses.filter((e) => e.accountId !== account.id)
+    }));
+    if (ok) {
       showToast(`Slettet felleskonto «${account.name}».`, 'Angre', () => {
-        void restoreEntity(db.sharedAccounts, prev).then(() => refreshData(activeUserId));
+        void updateActiveSnapshot((snap) => ({
+          ...snap,
+          sharedAccounts: prevAccounts,
+          sharedExpenses: prevExpenses
+        }));
       });
     }
   };
 
   const handleSaveSharedExpense = async (expense: SharedExpense) => {
-    await saveEntity(db.sharedExpenses, expense);
-    await refreshData(activeUserId);
+    await updateActiveSnapshot((snap) => ({
+      ...snap,
+      sharedExpenses: upsertById(snap.sharedExpenses, expense)
+    }));
   };
 
   const handleDeleteSharedExpense = async (expense: SharedExpense) => {
-    const prev = await softDeleteEntity(db.sharedExpenses, expense.id);
-    await refreshData(activeUserId);
-    if (prev) {
+    const prevExpenses = snapshot.sharedExpenses;
+    const ok = await updateActiveSnapshot((snap) => ({
+      ...snap,
+      sharedExpenses: snap.sharedExpenses.filter((e) => e.id !== expense.id)
+    }));
+    if (ok) {
       showToast(`Slettet fellesutgift «${expense.name}».`, 'Angre', () => {
-        void restoreEntity(db.sharedExpenses, prev).then(() => refreshData(activeUserId));
+        void updateActiveSnapshot((snap) => ({ ...snap, sharedExpenses: prevExpenses }));
       });
     }
   };
 
-  // Budget handlers
+  // Budget item handlers
   const handleSaveBudgetItem = async (item: BudgetItem) => {
-    await saveEntity(db.budgetItems, item);
-    await refreshData(activeUserId);
+    await updateActiveSnapshot((snap) => ({
+      ...snap,
+      budgetItems: upsertById(snap.budgetItems, item)
+    }));
   };
 
   const handleBulkImportBudget = async (items: BudgetItem[]) => {
-    const now = new Date().toISOString();
-    await db.budgetItems.bulkPut(items.map((i) => ({ ...i, updatedAt: now, dirty: 1 as const })));
-    await refreshData(activeUserId);
-    showToast(`Importerte ${items.length} transaksjon${items.length === 1 ? '' : 'er'}.`);
+    const ok = await updateActiveSnapshot((snap) => {
+      let next = snap.budgetItems;
+      for (const item of items) {
+        next = upsertById(next, item);
+      }
+      return { ...snap, budgetItems: next };
+    });
+    if (ok) {
+      showToast(`Importerte ${items.length} transaksjon${items.length === 1 ? '' : 'er'}.`);
+    }
   };
 
   const handleDeleteBudgetItem = async (item: BudgetItem) => {
-    const prev = await softDeleteEntity(db.budgetItems, item.id);
-    await refreshData(activeUserId);
-    if (prev) {
+    const prevItems = snapshot.budgetItems;
+    const ok = await updateActiveSnapshot((snap) => ({
+      ...snap,
+      budgetItems: snap.budgetItems.filter((i) => i.id !== item.id)
+    }));
+    if (ok) {
       showToast(`Slettet «${item.name}».`, 'Angre', () => {
-        void restoreEntity(db.budgetItems, prev).then(() => refreshData(activeUserId));
-      });
-    }
-  };
-
-  // Loan handlers
-  const handleSaveLoan = async (loan: Loan) => {
-    await saveEntity(db.loans, loan);
-    await refreshData(activeUserId);
-    showToast(`Lagret «${loan.name}».`);
-  };
-
-  const handleDeleteLoan = async (loan: Loan) => {
-    const prev = await softDeleteEntity(db.loans, loan.id);
-    await refreshData(activeUserId);
-    if (prev) {
-      showToast(`Slettet lånet «${loan.name}».`, 'Angre', () => {
-        void restoreEntity(db.loans, prev).then(() => refreshData(activeUserId));
-      });
-    }
-  };
-
-  // Savings handlers
-  const handleSaveGoal = async (goal: SavingsGoal) => {
-    await saveEntity(db.savingsGoals, goal);
-    await refreshData(activeUserId);
-  };
-
-  const handleDeleteGoal = async (goal: SavingsGoal) => {
-    const prev = await softDeleteEntity(db.savingsGoals, goal.id);
-    await refreshData(activeUserId);
-    if (prev) {
-      showToast(`Slettet sparemål «${goal.name}».`, 'Angre', () => {
-        void restoreEntity(db.savingsGoals, prev).then(() => refreshData(activeUserId));
-      });
-    }
-  };
-
-  // Net worth handlers
-  const handleSaveNetWorthItem = async (item: NetWorthItem) => {
-    await saveEntity(db.netWorthItems, item);
-    await refreshData(activeUserId);
-  };
-
-  const handleDeleteNetWorthItem = async (item: NetWorthItem) => {
-    const prev = await softDeleteEntity(db.netWorthItems, item.id);
-    await refreshData(activeUserId);
-    if (prev) {
-      showToast(`Slettet «${item.name}».`, 'Angre', () => {
-        void restoreEntity(db.netWorthItems, prev).then(() => refreshData(activeUserId));
-      });
-    }
-  };
-
-  const handleSaveSnapshot = async (snapshot: NetWorthSnapshot) => {
-    await saveEntity(db.netWorthSnapshots, snapshot);
-    await refreshData(activeUserId);
-    showToast(`Lagret månedspunkt for ${snapshot.month}.`);
-  };
-
-  const handleDeleteSnapshot = async (snapshot: NetWorthSnapshot) => {
-    const prev = await softDeleteEntity(db.netWorthSnapshots, snapshot.id);
-    await refreshData(activeUserId);
-    if (prev) {
-      showToast('Månedspunkt slettet.', 'Angre', () => {
-        void restoreEntity(db.netWorthSnapshots, prev).then(() => refreshData(activeUserId));
+        void updateActiveSnapshot((snap) => ({ ...snap, budgetItems: prevItems }));
       });
     }
   };
 
   // Category handlers
   const handleSaveCategory = async (cat: Category) => {
-    await saveEntity(db.categories, cat);
-    await refreshData(activeUserId);
+    await updateActiveSnapshot((snap) => ({
+      ...snap,
+      categories: upsertById(snap.categories, cat)
+    }));
   };
 
   const handleDeleteCategory = async (cat: Category) => {
-    const prev = await softDeleteEntity(db.categories, cat.id);
-    await refreshData(activeUserId);
-    if (prev) {
+    const prevCats = snapshot.categories;
+    const ok = await updateActiveSnapshot((snap) => ({
+      ...snap,
+      categories: snap.categories.filter((c) => c.id !== cat.id)
+    }));
+    if (ok) {
       showToast(`Slettet kategori «${cat.name}».`, 'Angre', () => {
-        void restoreEntity(db.categories, prev).then(() => refreshData(activeUserId));
+        void updateActiveSnapshot((snap) => ({ ...snap, categories: prevCats }));
       });
     }
   };
 
   const handleLoadSample = async () => {
-    await loadSampleDataIntoDb(activeUserId, month);
-    const data = await loadUserDataset(activeUserId);
-    setDataset(data);
-    setSelectedPersonId(data.people[0]?.id ?? null);
-    showToast('Eksempeldata lastet inn (BE, KL, AME, FELLES BOLIG & FELLES BK).');
+    const saved = await updateActiveSnapshot((snap) => applySampleToSnapshot(snap, activeUserId, month));
+    if (saved) {
+      const firstPerson = saved.snapshot.people[0]?.id ?? null;
+      if (firstPerson) setSelectedPersonId(firstPerson);
+      showToast('Eksempeldata lastet inn (BE, KL, AME, FELLES BOLIG & FELLES BK).');
+    }
   };
 
   const handleLoadSampleShared = async () => {
-    await loadSampleSharedSetupIntoDb(activeUserId);
-    const data = await loadUserDataset(activeUserId);
-    setDataset(data);
-    setSelectedPersonId(data.people[0]?.id ?? null);
-    showToast('Eksempeloppsett for Shared accounts lastet inn.');
+    const saved = await updateActiveSnapshot((snap) => applySampleSharedToSnapshot(snap, activeUserId));
+    if (saved) {
+      const firstPerson = saved.snapshot.people[0]?.id ?? null;
+      if (firstPerson) setSelectedPersonId(firstPerson);
+      showToast('Eksempeloppsett for Felles kontoer lastet inn.');
+    }
   };
 
   const handleClearAll = async () => {
     await clearUserData(activeUserId);
     initializedPersonRef.current = false;
-    await refreshData(activeUserId);
+    await refreshFromDb(activeUserId, true, null);
   };
 
   const handleMigrateLocal = async () => {
     if (!authUserId) return;
-    const count = await migrateLocalDataToUser(authUserId, LOCAL_USER_ID);
-    await refreshData(authUserId);
+    const count = await migrateLocalPlanVersionsToUser(authUserId, LOCAL_USER_ID);
+    await refreshFromDb(authUserId, false);
     void syncManager.syncNow();
-    showToast(`Flyttet ${count} lokale poster til skykontoen.`);
+    showToast(`Flyttet ${count} lokale versjon${count === 1 ? '' : 'er'} til skykontoen.`);
   };
+
+  const handleLogout = async () => {
+    await logout();
+    syncManager.stop();
+    setAuthUserId(null);
+    setLocalBypass(false);
+    setDisplayName('Lokal modus');
+    initializedPersonRef.current = false;
+  };
+
+  const versionBar = activeVersion ? (
+    <VersionBar
+      versions={versions}
+      activeVersion={activeVersion}
+      productionVersion={productionVersion}
+      month={month}
+      onSelectVersion={(id) => {
+        setActiveVersionId(id);
+        const picked = versions.find((v) => v.id === id);
+        if (picked && selectedPersonId && !picked.snapshot.people.some((p) => p.id === selectedPersonId)) {
+          setSelectedPersonId(picked.snapshot.people[0]?.id ?? null);
+        }
+      }}
+      onCreateDraft={handleCreateDraft}
+      onPublishDraft={handlePublishDraft}
+      onDeleteVersion={handleDeleteVersion}
+    />
+  ) : null;
 
   const statusDotClass = !isCloudEnabled || !authUserId
     ? ''
@@ -364,6 +449,27 @@ export function App() {
         : syncState.status === 'error'
           ? 'Synk-feil'
           : 'Synkronisert';
+
+  // Gate behind LoginView when cloud auth is enabled and user has not signed in or bypassed to local mode
+  if (isCloudEnabled && authChecked && !authUserId && !localBypass) {
+    return (
+      <LoginView
+        onSuccess={() => {
+          setLocalBypass(false);
+        }}
+        onContinueLocal={() => {
+          setLocalBypass(true);
+          void refreshFromDb(LOCAL_USER_ID, true);
+        }}
+      />
+    );
+  }
+
+  const activePeople = snapshot.people.filter((p) => !p.deleted);
+  const activeAccounts = snapshot.sharedAccounts.filter((a) => !a.deleted);
+  const activeExpenses = snapshot.sharedExpenses.filter((e) => !e.deleted);
+  const activeCategories = snapshot.categories.filter((c) => !c.deleted);
+  const activeItems = snapshot.budgetItems.filter((i) => !i.deleted);
 
   return (
     <div className="app-shell">
@@ -418,26 +524,30 @@ export function App() {
             userId={activeUserId}
             month={month}
             onMonthChange={setMonth}
-            people={dataset.people}
+            people={activePeople}
             selectedPersonId={selectedPersonId}
             onSelectPerson={setSelectedPersonId}
             onSavePerson={handleSavePerson}
-            sharedAccounts={dataset.sharedAccounts}
-            sharedExpenses={dataset.sharedExpenses}
+            sharedAccounts={activeAccounts}
+            sharedExpenses={activeExpenses}
             onOpenSharedAccounts={() => setTab('shared')}
-            categories={dataset.categories}
-            items={dataset.budgetItems}
+            categories={activeCategories}
+            items={activeItems}
             onSaveItem={handleSaveBudgetItem}
             onBulkImport={handleBulkImportBudget}
             onDeleteItem={handleDeleteBudgetItem}
             onLoadSample={handleLoadSample}
+            versionBar={versionBar}
+            readOnly={isReadOnly}
           />
         ) : tab === 'shared' ? (
           <SharedAccountsView
             userId={activeUserId}
-            people={dataset.people}
-            sharedAccounts={dataset.sharedAccounts}
-            sharedExpenses={dataset.sharedExpenses}
+            people={activePeople}
+            sharedAccounts={activeAccounts}
+            sharedExpenses={activeExpenses}
+            versionBar={versionBar}
+            readOnly={isReadOnly}
             onSavePerson={handleSavePerson}
             onDeletePerson={handleDeletePerson}
             onSaveAccount={handleSaveSharedAccount}
@@ -451,36 +561,9 @@ export function App() {
             }}
           />
         ) : tab === 'loan' ? (
-          <LoanView
-            userId={activeUserId}
-            defaultPersonId={selectedPersonId ?? dataset.people[0]?.id ?? null}
-            loans={dataset.loans}
-            categories={dataset.categories}
-            onSaveLoan={handleSaveLoan}
-            onDeleteLoan={handleDeleteLoan}
-            onAddBudgetExpense={async (item) => {
-              await handleSaveBudgetItem(item);
-              showToast(`La til «${item.name}» i budsjettet.`);
-            }}
-          />
+          <LoanView />
         ) : tab === 'savings' ? (
-          <SavingsView
-            userId={activeUserId}
-            goals={dataset.savingsGoals}
-            onSaveGoal={handleSaveGoal}
-            onDeleteGoal={handleDeleteGoal}
-          />
-        ) : tab === 'networth' ? (
-          <NetWorthView
-            userId={activeUserId}
-            items={dataset.netWorthItems}
-            snapshots={dataset.netWorthSnapshots}
-            loans={dataset.loans}
-            onSaveItem={handleSaveNetWorthItem}
-            onDeleteItem={handleDeleteNetWorthItem}
-            onSaveSnapshot={handleSaveSnapshot}
-            onDeleteSnapshot={handleDeleteSnapshot}
-          />
+          <SavingsView />
         ) : (
           <SettingsView
             userId={activeUserId}
@@ -490,20 +573,21 @@ export function App() {
             syncState={syncState}
             localPendingMigrationCount={localPendingMigrationCount}
             themePref={themePref}
-            people={dataset.people}
-            categories={dataset.categories}
-            budgetItems={dataset.budgetItems}
+            people={activePeople}
+            categories={activeCategories}
+            budgetItems={activeItems}
+            readOnly={isReadOnly}
             onChangeTheme={handleChangeTheme}
             onSaveCategory={handleSaveCategory}
             onDeleteCategory={handleDeleteCategory}
             onSignIn={login}
-            onSignOut={logout}
+            onSignOut={handleLogout}
             onSyncNow={() => syncManager.syncNow()}
             onMigrateLocal={handleMigrateLocal}
             onExportBackup={async () => JSON.stringify(await exportUserBackup(activeUserId), null, 2)}
             onImportBackup={async (backup) => {
               await importUserBackup(activeUserId, backup);
-              await refreshData(activeUserId);
+              await refreshFromDb(activeUserId, false);
             }}
             onLoadSample={handleLoadSample}
             onClearAll={handleClearAll}

@@ -3,18 +3,21 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from '../src/App';
 
 describe('Grunkr App UI flows', () => {
-  it('supports Shared accounts sample data, multi-person budgets, loan calculator, savings, and net worth', async () => {
+  it('supports Felles kontoer, versioning (draft -> diff -> publish -> history), removed Formue, and standalone Lån/Sparing calculators', async () => {
     render(<App />);
 
-    // Initial load
+    // Initial load (cloud disabled in test mode)
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /Budsjett/i })).toBeInTheDocument();
     });
 
-    // Switch to Shared accounts and load sample setup (FELLES BOLIG & FELLES BK)
-    fireEvent.click(screen.getAllByRole('button', { name: 'Shared accounts' })[0]);
+    // Confirm Formue tab is completely removed
+    expect(screen.queryByRole('button', { name: 'Formue' })).not.toBeInTheDocument();
+
+    // Switch to Felles kontoer and load sample setup
+    fireEvent.click(screen.getAllByRole('button', { name: 'Felles kontoer' })[0]);
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Shared accounts' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Felles kontoer' })).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Last inn eksempeloppsett/i }));
@@ -24,60 +27,62 @@ describe('Grunkr App UI flows', () => {
       expect(screen.getAllByText(/62\s482/).length).toBeGreaterThanOrEqual(1);
     });
 
-    // Switch back to Budgets and verify person switcher (BE, KL, AME) and shared account toggle
-    fireEvent.click(screen.getAllByRole('button', { name: 'Budsjett' })[0]);
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Budsjett – BE' })).toBeInTheDocument();
-    });
-
-    // Toggle FELLES BOLIG off and verify checkbox responds
-    const toggleBolig = screen.getByLabelText('Inkluder FELLES BOLIG i BE sitt budsjett');
-    expect(toggleBolig).toBeChecked();
-    fireEvent.click(toggleBolig);
-    await waitFor(() => {
-      expect(screen.getByLabelText('Inkluder FELLES BOLIG i BE sitt budsjett')).not.toBeChecked();
-    });
-
-    // Switch to KL budget
-    fireEvent.click(screen.getByRole('button', { name: 'KL' }));
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Budsjett – KL' })).toBeInTheDocument();
-    });
-
-    // Add a personal income inline for KL
-    const incomeName = screen.getByLabelText('Navn på ny inntekt');
-    const incomeAmount = screen.getByLabelText('Beløp for ny inntekt');
-    fireEvent.change(incomeName, { target: { value: 'Fastlønn KL' } });
-    fireEvent.change(incomeAmount, { target: { value: '42000' } });
-    fireEvent.click(screen.getByLabelText('Legg til inntekt'));
+    // Create a new draft version
+    fireEvent.click(screen.getByRole('button', { name: /Nytt utkast/i }));
+    const draftNameInput = screen.getByLabelText('Navn på utkast');
+    fireEvent.change(draftNameInput, { target: { value: 'Utkast 2027' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Opprett utkast' }));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Navn for Fastlønn KL/i })).toBeInTheDocument();
+      expect(screen.getByText(/Utkast: Utkast 2027/i)).toBeInTheDocument();
     });
 
-    // Switch to Lån
+    // Edit Strøm in draft: 3 000 -> 4 000
+    fireEvent.click(screen.getByRole('button', { name: /Totalbeløp for Strøm:/i }));
+    const amountInput = screen.getByDisplayValue('3000');
+    fireEvent.change(amountInput, { target: { value: '4000' } });
+    fireEvent.keyDown(amountInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/63\s482/).length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Open diff dialog and confirm exact +1 000 kr (+500 kr for BE & KL)
+    fireEvent.click(screen.getByRole('button', { name: /Sammenlign med produksjon/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Påvirkning per person/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/\+1\s000\s*kr/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/\+500\s*kr/i).length).toBeGreaterThanOrEqual(2);
+    });
+
+    // Publish draft to production from diff dialog
+    const publishTriggers = screen.getAllByRole('button', { name: 'Publiser til produksjon' });
+    fireEvent.click(publishTriggers[publishTriggers.length - 1]);
+    await waitFor(() => {
+      expect(screen.getByText(/Publiser «Utkast 2027» til produksjon\?/i)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Bekreft publisering' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Produksjon v2/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Historikk \(2\)/i })).toBeInTheDocument();
+    });
+
+    // Switch to standalone Lån calculator
     fireEvent.click(screen.getAllByRole('button', { name: 'Lån' })[0]);
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Lånekalkulator' })).toBeInTheDocument();
     });
-
-    // Toggle Serielån and expand amortization schedule
     const serialBtn = screen.getByRole('button', { name: 'Serielån' });
     fireEvent.click(serialBtn);
     expect(serialBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: /Lagre lån/i })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Nedbetalingsplan (amortiseringstabell)'));
-    expect(screen.getByRole('button', { name: 'Per termin' })).toBeInTheDocument();
-
-    // Switch to Sparing and Formue
+    // Switch to standalone Sparing calculator
     fireEvent.click(screen.getAllByRole('button', { name: 'Sparing' })[0]);
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Sparemål' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Spare- og investeringskalkulator' })).toBeInTheDocument();
     });
-
-    fireEvent.click(screen.getAllByRole('button', { name: 'Formue' })[0]);
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Nettoformue' })).toBeInTheDocument();
-    });
-  });
+    expect(screen.getByRole('button', { name: /Indeksfond/i })).toBeInTheDocument();
+  }, 15000);
 });

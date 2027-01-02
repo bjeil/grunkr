@@ -429,7 +429,7 @@ details.grunkr-details:not([open])::details-content {
 
   .mobile-nav {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     position: fixed;
     left: 0;
     right: 0;
@@ -1568,3 +1568,268 @@ table.data-table tbody tr.is-skipped .row-name {
   justify-content: space-between;
   gap: 8px;
 }
+
+/* Login View */
+.login-shell {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: radial-gradient(circle at 18% 12%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 42%), var(--bg);
+}
+
+.login-card-wrap {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.login-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.login-mark {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  box-shadow: var(--shadow-md);
+}
+
+.login-title {
+  font-size: 1.75rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px;
+  box-shadow: var(--shadow-md);
+}
+
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+}
+
+.login-divider::before,
+.login-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.login-foot {
+  text-align: center;
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+
+/* Version Control Bar & Banners */
+.version-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.version-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.version-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.version-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--ink-muted);
+  font-size: 0.79rem;
+  font-weight: 600;
+  transition: all 0.14s ease;
+}
+
+.version-pill:hover {
+  color: var(--ink);
+  border-color: var(--ink-soft);
+}
+
+.version-pill[data-status='production'][aria-pressed='true'] {
+  background: var(--income-soft);
+  border-color: color-mix(in srgb, var(--income) 45%, transparent);
+  color: var(--income);
+}
+
+.version-pill[data-status='draft'][aria-pressed='true'] {
+  background: var(--savings-soft);
+  border-color: color-mix(in srgb, var(--savings) 48%, transparent);
+  color: var(--savings);
+}
+
+.version-pill[data-status='archived'][aria-pressed='true'] {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.version-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.version-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  border-radius: var(--radius-md);
+  font-size: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.version-banner-draft {
+  background: var(--savings-soft);
+  border: 1px solid color-mix(in srgb, var(--savings) 38%, transparent);
+}
+
+.version-banner-archived {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-strong);
+}
+
+/* History List */
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  flex-wrap: wrap;
+}
+
+/* Diff Dialog */
+.diff-section-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  margin-bottom: 8px;
+  color: var(--ink);
+}
+
+.diff-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diff-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.diff-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.diff-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.diff-added {
+  background: var(--income-soft);
+  color: var(--income);
+}
+
+.diff-removed {
+  background: var(--debt-soft);
+  color: var(--debt);
+}
+
+.diff-modified {
+  background: var(--savings-soft);
+  color: var(--savings);
+}
+
+.diff-tr-added td {
+  background: color-mix(in srgb, var(--income-soft) 55%, transparent);
+}
+
+.diff-tr-removed td {
+  background: color-mix(in srgb, var(--debt-soft) 55%, transparent);
+}
+
+.diff-tr-modified td {
+  background: color-mix(in srgb, var(--savings-soft) 45%, transparent);
+}
+
+.diff-text-pos {
+  color: var(--income);
+}
+
+.diff-text-neg {
+  color: var(--debt);
+}
+
+/* Read-only archived version guard */
+.readonly-zone {
+  pointer-events: none;
+  opacity: 0.86;
+  user-select: text;
+}
+

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowRight,
   ChevronRight,
@@ -26,6 +26,8 @@ interface SharedAccountsViewProps {
   people: Person[];
   sharedAccounts: SharedAccount[];
   sharedExpenses: SharedExpense[];
+  versionBar?: ReactNode;
+  readOnly?: boolean;
   onSavePerson: (person: Person) => Promise<void>;
   onDeletePerson: (person: Person) => Promise<void>;
   onSaveAccount: (account: SharedAccount) => Promise<void>;
@@ -498,6 +500,8 @@ export function SharedAccountsView({
   people,
   sharedAccounts,
   sharedExpenses,
+  versionBar,
+  readOnly = false,
   onSavePerson,
   onDeletePerson,
   onSaveAccount,
@@ -579,20 +583,27 @@ export function SharedAccountsView({
     <>
       <div className="page-head">
         <div>
-          <h1 className="page-title">Shared accounts</h1>
+          <h1 className="page-title">Felles kontoer</h1>
           <p className="page-subtitle">
             Grupper faste utgifter på felleskontoer og fordel etter eierandel, likedeling, prosent eller faste beløp.
           </p>
         </div>
         <div className="page-actions">
-          <button type="button" className="btn btn-primary" onClick={() => setNewAccountOpen(true)}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={readOnly}
+            onClick={() => setNewAccountOpen(true)}
+          >
             <Plus size={16} aria-hidden="true" />
             Ny felleskonto
           </button>
         </div>
       </div>
 
-      {sharedAccounts.length === 0 && (
+      {versionBar}
+
+      {sharedAccounts.length === 0 && !readOnly && (
         <div className="banner">
           <div>
             <strong>Ingen felleskontoer ennå?</strong> Last inn eksempeloppsettet med <strong>FELLES BOLIG</strong> og{' '}
@@ -654,10 +665,10 @@ export function SharedAccountsView({
           </span>
           <span className="badge badge-neutral">{people.length} personer</span>
         </summary>
-        <div className="details-inner" style={{ paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className={`details-inner ${readOnly ? 'readonly-zone' : ''}`} style={{ paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <p className="card-meta">
             Eierandel er vekter (f.eks. <strong>4</strong>, <strong>2</strong>, <strong>3</strong> → 44,4 % / 22,2 % / 33,3 %).
-            Klikk på navn eller eierandel for å redigere.
+            {readOnly ? ' Arkivert versjon — skrivebeskyttet.' : ' Klikk på navn eller eierandel for å redigere.'}
           </p>
           <div className="table-scroll">
             <table className="data-table">
@@ -678,7 +689,9 @@ export function SharedAccountsView({
                         <InlineTextCell
                           value={person.name}
                           ariaLabel={`Navn for person ${person.name}`}
-                          onCommit={(next) => void onSavePerson({ ...person, name: next })}
+                          onCommit={(next) => {
+                            if (!readOnly) void onSavePerson({ ...person, name: next });
+                          }}
                         />
                       </div>
                     </td>
@@ -687,7 +700,9 @@ export function SharedAccountsView({
                         value={person.ownershipShare}
                         ariaLabel={`Eierandel for ${person.name}`}
                         formatDisplay={(v) => String(v)}
-                        onCommit={(next) => void onSavePerson({ ...person, ownershipShare: Math.max(0, next) })}
+                        onCommit={(next) => {
+                          if (!readOnly) void onSavePerson({ ...person, ownershipShare: Math.max(0, next) });
+                        }}
                       />
                     </td>
                     <td className="align-right text-mono muted">
@@ -697,7 +712,7 @@ export function SharedAccountsView({
                       <button
                         type="button"
                         className="btn-icon danger"
-                        disabled={people.length <= 1}
+                        disabled={readOnly || people.length <= 1}
                         title={people.length <= 1 ? 'Kan ikke slette siste person' : `Slett ${person.name}`}
                         aria-label={`Slett person ${person.name}`}
                         onClick={() => void onDeletePerson(person)}
@@ -710,32 +725,34 @@ export function SharedAccountsView({
               </tbody>
             </table>
           </div>
-          <form onSubmit={(e) => void handleCreatePerson(e)} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <label className="field" style={{ flex: '1 1 180px' }}>
-              <span className="field-label">Ny person</span>
-              <input
-                type="text"
-                className="input input-sm"
-                placeholder="F.eks. AME eller Ola"
-                value={newPersonName}
-                onChange={(e) => setNewPersonName(e.target.value)}
-              />
-            </label>
-            <label className="field" style={{ width: 130 }}>
-              <span className="field-label">Eierandel (vekt)</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                className="input input-sm text-mono"
-                value={newPersonShare}
-                onChange={(e) => setNewPersonShare(e.target.value)}
-              />
-            </label>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={!newPersonName.trim()}>
-              <Plus size={14} aria-hidden="true" />
-              Legg til person
-            </button>
-          </form>
+          {!readOnly && (
+            <form onSubmit={(e) => void handleCreatePerson(e)} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <label className="field" style={{ flex: '1 1 180px' }}>
+                <span className="field-label">Ny person</span>
+                <input
+                  type="text"
+                  className="input input-sm"
+                  placeholder="F.eks. AME eller Ola"
+                  value={newPersonName}
+                  onChange={(e) => setNewPersonName(e.target.value)}
+                />
+              </label>
+              <label className="field" style={{ width: 130 }}>
+                <span className="field-label">Eierandel (vekt)</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="input input-sm text-mono"
+                  value={newPersonShare}
+                  onChange={(e) => setNewPersonShare(e.target.value)}
+                />
+              </label>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={!newPersonName.trim()}>
+                <Plus size={14} aria-hidden="true" />
+                Legg til person
+              </button>
+            </form>
+          )}
         </div>
       </details>
 
@@ -750,36 +767,42 @@ export function SharedAccountsView({
         return (
           <section key={account.id} className="card-flush" aria-label={account.name}>
             <div className="card-head-padded">
-              <div>
+              <div className={readOnly ? 'readonly-zone' : undefined}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <InlineTextCell
                     value={account.name}
                     ariaLabel={`Navn på felleskonto ${account.name}`}
                     className="account-title-btn"
-                    onCommit={(next) => void onSaveAccount({ ...account, name: next })}
+                    onCommit={(next) => {
+                      if (!readOnly) void onSaveAccount({ ...account, name: next });
+                    }}
                   />
                 </div>
                 <p className="card-meta">
-                  {account.description || 'Klikk på navn, beløp eller fordelingsmerke for å redigere.'}
+                  {readOnly
+                    ? account.description || 'Arkivert versjon — skrivebeskyttet historikk.'
+                    : account.description || 'Klikk på navn, beløp eller fordelingsmerke for å redigere.'}
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <span className="text-mono" style={{ fontWeight: 700, fontSize: '1.05rem' }}>
                   {formatNok(accSummary.total)}
                 </span>
-                <button
-                  type="button"
-                  className="btn-icon danger"
-                  title={`Slett ${account.name}`}
-                  aria-label={`Slett felleskonto ${account.name}`}
-                  onClick={() => void onDeleteAccount(account)}
-                >
-                  <Trash2 size={15} aria-hidden="true" />
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    className="btn-icon danger"
+                    title={`Slett ${account.name}`}
+                    aria-label={`Slett felleskonto ${account.name}`}
+                    onClick={() => void onDeleteAccount(account)}
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="table-scroll">
+            <div className={`table-scroll ${readOnly ? 'readonly-zone' : ''}`}>
               <table className="data-table shared-matrix-table">
                 <thead>
                   <tr>
@@ -803,11 +826,21 @@ export function SharedAccountsView({
                       key={group.label || '__default__'}
                       group={group}
                       people={people}
-                      onEditName={(exp, name) => void onSaveExpense({ ...exp, name })}
-                      onEditTotal={(exp, amount) => void onSaveExpense({ ...exp, amount })}
-                      onEditAbsolute={(exp, personId, val) => void handleUpdateAbsoluteShare(exp, personId, val)}
-                      onOpenRule={(exp) => setEditingExpenseId(exp.id)}
-                      onDelete={(exp) => void onDeleteExpense(exp)}
+                      onEditName={(exp, name) => {
+                        if (!readOnly) void onSaveExpense({ ...exp, name });
+                      }}
+                      onEditTotal={(exp, amount) => {
+                        if (!readOnly) void onSaveExpense({ ...exp, amount });
+                      }}
+                      onEditAbsolute={(exp, personId, val) => {
+                        if (!readOnly) void handleUpdateAbsoluteShare(exp, personId, val);
+                      }}
+                      onOpenRule={(exp) => {
+                        if (!readOnly) setEditingExpenseId(exp.id);
+                      }}
+                      onDelete={(exp) => {
+                        if (!readOnly) void onDeleteExpense(exp);
+                      }}
                     />
                   ))}
 
@@ -827,14 +860,16 @@ export function SharedAccountsView({
                     <td />
                   </tr>
 
-                  <QuickAddSharedExpenseRow
-                    accountId={account.id}
-                    userId={userId}
-                    people={people}
-                    nextSortOrder={nextSort}
-                    existingGroups={groups.map((g) => g.label).filter(Boolean)}
-                    onAdd={onSaveExpense}
-                  />
+                  {!readOnly && (
+                    <QuickAddSharedExpenseRow
+                      accountId={account.id}
+                      userId={userId}
+                      people={people}
+                      nextSortOrder={nextSort}
+                      existingGroups={groups.map((g) => g.label).filter(Boolean)}
+                      onAdd={onSaveExpense}
+                    />
+                  )}
                 </tbody>
               </table>
             </div>
@@ -935,8 +970,8 @@ export function SharedAccountsView({
 
       {/* Split Rule Dialog */}
       <SplitRuleDialog
-        key={editingExpense?.id ?? 'none'}
-        expense={editingExpense}
+        key={readOnly ? 'readonly' : editingExpense?.id ?? 'none'}
+        expense={readOnly ? null : editingExpense}
         people={people}
         onClose={() => setEditingExpenseId(null)}
         onSave={onSaveExpense}

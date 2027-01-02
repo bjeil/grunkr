@@ -1,11 +1,8 @@
 import type {
   BudgetItem,
   Category,
-  Loan,
-  NetWorthItem,
-  NetWorthSnapshot,
   Person,
-  SavingsGoal,
+  PlanSnapshot,
   SharedAccount,
   SharedExpense
 } from './types';
@@ -24,9 +21,6 @@ export const CATEGORY_COLOR_PALETTE = [
   '#64748B',
   '#A16207'
 ];
-
-export const ASSET_CATEGORIES = ['Bolig', 'Bank & sparing', 'Fond & aksjer', 'Pensjon', 'Kjøretøy', 'Annet'];
-export const LIABILITY_CATEGORIES = ['Boliglån', 'Studielån', 'Billån', 'Forbrukslån', 'Kredittkort', 'Annet'];
 
 export function buildDefaultPerson(userId: string, now = new Date().toISOString()): Person {
   return {
@@ -92,15 +86,14 @@ export function buildDefaultCategories(userId: string, now = new Date().toISOStr
   return cats;
 }
 
-export interface SampleDataset {
-  people: Person[];
-  sharedAccounts: SharedAccount[];
-  sharedExpenses: SharedExpense[];
-  budgetItems: BudgetItem[];
-  loans: Loan[];
-  savingsGoals: SavingsGoal[];
-  netWorthItems: NetWorthItem[];
-  netWorthSnapshots: NetWorthSnapshot[];
+export function buildEmptyPlanSnapshot(userId: string, now = new Date().toISOString()): PlanSnapshot {
+  return {
+    people: [buildDefaultPerson(userId, now)],
+    sharedAccounts: [],
+    sharedExpenses: [],
+    categories: buildDefaultCategories(userId, now),
+    budgetItems: []
+  };
 }
 
 export function buildSampleSharedSetup(userId: string, now = new Date().toISOString()): {
@@ -199,7 +192,6 @@ export function buildSampleSharedSetup(userId: string, now = new Date().toISOStr
   });
 
   const sharedExpenses: SharedExpense[] = [
-    // FELLES BOLIG (total 7 180 -> BE 2 569, KL 1 782, AME 2 830)
     exp(fellesBoligId, 'Deles på eierandel', 'Felles buffer', 3000, 'ownership', [be.id, kl.id, ame.id]),
     exp(fellesBoligId, 'Deles på eierandel', 'Villaforsikring', 541, 'ownership', [be.id, kl.id, ame.id]),
     exp(fellesBoligId, 'Deles på eierandel', 'Strøm hagestue', 100, 'absolute', [], { [ame.id]: 100 }),
@@ -214,7 +206,6 @@ export function buildSampleSharedSetup(userId: string, now = new Date().toISOStr
       [ame.id]: 50
     }),
 
-    // FELLES BK (total 55 302 -> BE 31 063, KL 24 239, AME 0)
     exp(fellesBkId, 'Lån & skattefordel', 'Boliglån', 21779, 'absolute', [], {
       [be.id]: 14705.5,
       [kl.id]: 7073.5
@@ -250,15 +241,16 @@ export function buildSampleSharedSetup(userId: string, now = new Date().toISOStr
   return { people: [be, kl, ame], sharedAccounts, sharedExpenses };
 }
 
-export function buildSampleData(
+export function buildSampleSnapshot(
   userId: string,
   categories: Category[],
   month: string = currentMonth(),
   now = new Date().toISOString()
-): SampleDataset {
+): PlanSnapshot {
+  const activeCats = categories.length > 0 ? categories : buildDefaultCategories(userId, now);
   const findCat = (kind: 'income' | 'expense', name: string): string | null =>
-    categories.find((c) => !c.deleted && c.kind === kind && c.name.toLowerCase() === name.toLowerCase())?.id ??
-    categories.find((c) => !c.deleted && c.kind === kind)?.id ??
+    activeCats.find((c) => !c.deleted && c.kind === kind && c.name.toLowerCase() === name.toLowerCase())?.id ??
+    activeCats.find((c) => !c.deleted && c.kind === kind)?.id ??
     null;
 
   const { people, sharedAccounts, sharedExpenses } = buildSampleSharedSetup(userId, now);
@@ -266,7 +258,6 @@ export function buildSampleData(
   const baseStart = shiftMonth(month, -3);
 
   const budgetItems: BudgetItem[] = [
-    // BE
     {
       id: createId(),
       userId,
@@ -318,7 +309,6 @@ export function buildSampleData(
       deleted: false,
       dirty: 1
     },
-    // KL
     {
       id: createId(),
       userId,
@@ -387,7 +377,6 @@ export function buildSampleData(
       deleted: false,
       dirty: 1
     },
-    // AME
     {
       id: createId(),
       userId,
@@ -424,183 +413,11 @@ export function buildSampleData(
     }
   ];
 
-  const loans: Loan[] = [
-    {
-      id: createId(),
-      userId,
-      name: 'Boliglån',
-      loanType: 'annuity',
-      principal: 3450000,
-      annualRate: 5.35,
-      termYears: 25,
-      paymentsPerYear: 12,
-      termFee: 50,
-      startMonth: month,
-      extraPayment: 0,
-      lumpSumAmount: 0,
-      lumpSumTerm: 12,
-      rateDelta: 0,
-      updatedAt: now,
-      deleted: false,
-      dirty: 1
-    },
-    {
-      id: createId(),
-      userId,
-      name: 'Studielån',
-      loanType: 'serial',
-      principal: 245000,
-      annualRate: 4.85,
-      termYears: 12,
-      paymentsPerYear: 12,
-      termFee: 0,
-      startMonth: month,
-      extraPayment: 0,
-      lumpSumAmount: 0,
-      lumpSumTerm: 6,
-      rateDelta: 0,
-      updatedAt: now,
-      deleted: false,
-      dirty: 1
-    }
-  ];
-
-  const nextYear = Number(month.slice(0, 4)) + 1;
-  const savingsGoals: SavingsGoal[] = [
-    {
-      id: createId(),
-      userId,
-      name: 'Bufferkonto',
-      targetAmount: 100000,
-      currentAmount: 68500,
-      monthlyContribution: 3500,
-      targetDate: `${nextYear}-10-01`,
-      color: '#0F6E56',
-      note: '3 måneder med faste utgifter',
-      updatedAt: now,
-      deleted: false,
-      dirty: 1
-    },
-    {
-      id: createId(),
-      userId,
-      name: 'Sommerferie',
-      targetAmount: 35000,
-      currentAmount: 18500,
-      monthlyContribution: 2500,
-      targetDate: `${nextYear}-06-15`,
-      color: '#B45309',
-      note: 'Fly og overnatting',
-      updatedAt: now,
-      deleted: false,
-      dirty: 1
-    },
-    {
-      id: createId(),
-      userId,
-      name: 'Konfirmasjon J&C',
-      targetAmount: 45000,
-      currentAmount: 18000,
-      monthlyContribution: 600,
-      targetDate: null,
-      color: '#2563EB',
-      note: '',
-      updatedAt: now,
-      deleted: false,
-      dirty: 1
-    }
-  ];
-
-  const netWorthItems: NetWorthItem[] = [
-    {
-      id: createId(),
-      userId,
-      kind: 'asset',
-      category: 'Bolig',
-      name: 'Primærbolig (estimat)',
-      amount: 5400000,
-      note: 'Estimert markedsverdi',
-      updatedAt: now,
-      deleted: false,
-      dirty: 1
-    },
-    {
-      id: createId(),
-      userId,
-      kind: 'asset',
-      category: 'Bank & sparing',
-      name: 'Buffer- og brukskonto',
-      amount: 145000,
-      note: '',
-      updatedAt: now,
-      deleted: false,
-      dirty: 1
-    },
-    {
-      id: createId(),
-      userId,
-      kind: 'asset',
-      category: 'Fond & aksjer',
-      name: 'Globalt indeksfond (ASK)',
-      amount: 385000,
-      note: '',
-      updatedAt: now,
-      deleted: false,
-      dirty: 1
-    },
-    {
-      id: createId(),
-      userId,
-      kind: 'liability',
-      category: 'Boliglån',
-      name: 'Boliglån',
-      amount: 3450000,
-      note: '',
-      updatedAt: now,
-      deleted: false,
-      dirty: 1
-    },
-    {
-      id: createId(),
-      userId,
-      kind: 'liability',
-      category: 'Studielån',
-      name: 'Lånekassen',
-      amount: 245000,
-      note: '',
-      updatedAt: now,
-      deleted: false,
-      dirty: 1
-    }
-  ];
-
-  const totalAssets = 5930000;
-  const totalLiabilities = 3695000;
-  const netWorthSnapshots: NetWorthSnapshot[] = [5, 4, 3, 2, 1, 0].map((offset, idx) => {
-    const snapMonth = shiftMonth(month, -offset);
-    const assets = totalAssets - (5 - idx) * 24000;
-    const liabilities = totalLiabilities + (5 - idx) * 11000;
-    return {
-      id: createId(),
-      userId,
-      month: snapMonth,
-      totalAssets: assets,
-      totalLiabilities: liabilities,
-      netWorth: assets - liabilities,
-      updatedAt: now,
-      deleted: false,
-      dirty: 1
-    };
-  });
-
   return {
     people,
     sharedAccounts,
     sharedExpenses,
-    budgetItems,
-    loans,
-    savingsGoals,
-    netWorthItems,
-    netWorthSnapshots
+    categories: activeCats,
+    budgetItems
   };
 }
